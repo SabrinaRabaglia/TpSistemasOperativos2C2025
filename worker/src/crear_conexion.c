@@ -44,20 +44,20 @@ void crear_client_worker_master(){
         }
         log_info(logger, "Conectado a Master en %s:%d", ip_master, puerto_master);
     //char * mensaje_a_enviar = strcat("Hola Master mi id es: ", )
-    enviar_mensaje("hola master, mi id es: *inserte id *", conexion_master);
+    enviar_mensaje("hola master, mi id es: *inserte id *", conexion_storage);
 
     // Recibir respuesta
-    int cod_op = recibir_operacion(conexion_master);
+    int cod_op = recibir_operacion(conexion_storage);
     if (cod_op == MENSAJE) {
         int size = 0;
-        //char* respuesta = recibir_buffer(&size, conexion_master);
+        //char* respuesta = recibir_buffer(&size, conexion_storage);
         //log_info(logger, "Respuesta del Storage: %s", respuesta);
-        int* respuesta = recibir_buffer(&size, conexion_master);
+        int* respuesta = recibir_buffer(&size, conexion_storage);
         log_info(logger, "Respuesta del Storage: %d", *respuesta);
         free(respuesta);
     } else {
         log_error(logger, "Operación desconocida recibida: %d", cod_op);
     }
-     liberar_conexion(conexion_master);
+     liberar_conexion(conexion_storage);
 
 }
