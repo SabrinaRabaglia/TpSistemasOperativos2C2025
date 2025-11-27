@@ -21,6 +21,10 @@ int main(int argc, char* argv[]) {
     int id_actual = atoi(argv[2]);
     inicializar_worker(path_config); 
 
+    int conexion_master = conectar_a_master(id_actual); 
+    enviar_ID_WORKER_a_master (conexion_master, id_actual);
+    log_info(logger, "Worker (ID: %d) listo y esperando querys...", id_actual);
+
     int conexion_storage = conectar_a_storage();
     enviar_pedido_BLOCKSIZE_a_storage(conexion_storage);
     
@@ -34,10 +38,6 @@ int main(int argc, char* argv[]) {
     } else {
         log_error(logger, "Operación desconocida recibida: %d", cod_op);
     }
-
-    int conexion_master = conectar_a_master(id_actual); 
-    enviar_ID_WORKER_a_master (conexion_master, id_actual);
-    log_info(logger, "Worker (ID: %d) listo y esperando querys...", id_actual);
 
 
     //Lógica del modulo
