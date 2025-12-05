@@ -27,12 +27,15 @@ typedef enum {
 void fs_inicializar(void);
 void fs_destruir(void);
 
+// ---- OPERACIONES WORKERS ----
+
 fs_result_t fs_crear_file_tag(const char* file, const char* tag, int query_id);
 fs_result_t fs_truncar(const char* file, const char* tag, uint32_t nuevo_tamanio, int query_id);
-
-// Bloques lógicos
 fs_result_t fs_leer_bloque(const char* file, const char* tag, uint32_t nro_bloque_logico, void* buffer_out, int query_id);
 fs_result_t fs_escribir_bloque(const char* file, const char* tag, uint32_t nro_bloque_logico, const void* buffer_in, int query_id);
+fs_result_t fs_tag_file(const char* file, const char* tag_origen, const char* tag_destino, int query_id);
+fs_result_t fs_commit_tag(const char* file, const char* tag, int query_id);
+fs_result_t fs_delete_tag(const char* file, const char* tag, int query_id);
 
 // ---- HASH INDEX ----
 typedef struct {
@@ -48,7 +51,5 @@ void fs_hash_index_save(void);
 int  fs_hash_index_find(const char* hash_hex);
 void fs_hash_index_add(const char* hash_hex, int block_num);
 
-// ---- TAG FILE ----
-fs_result_t fs_tag_file(const char* file, const char* tag_origen, const char* tag_destino, int query_id);
 
 #endif

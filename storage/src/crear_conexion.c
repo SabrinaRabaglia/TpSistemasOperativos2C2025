@@ -260,6 +260,62 @@ void* atender_worker(void* arg) {
             break;
         }
 
+        case OP_STORAGE_COMMIT_TAG: {
+            int size = 0;
+            void* buffer = recibir_buffer(&size, cliente_fd);
+            if (!buffer) {
+                log_error(logger, "[Worker %d] Error recibiendo OP_STORAGE_COMMIT_TAG", worker_id);
+                break;
+            }
+
+            int offset = 0;
+            int query_id = 0;
+            memcpy(&query_id, buffer + offset, sizeof(int));
+            offset += sizeof(int);
+
+            char* file = deserializar_string(buffer, &offset);
+            char* tag  = deserializar_string(buffer, &offset);
+
+            fs_result_t r = fs_commit_tag(file, tag, query_id);
+            int resultado = (int)r;
+            send(cliente_fd, &resultado, sizeof(int), 0);
+
+            free(file);
+            free(tag);
+            free(buffer);
+            break;
+        }
+
+        case OP_STORAGE_DELETE_TAG: {
+            int size = 0;
+            void* buffer = recibir_buffer(&size, cliente_fd);
+            if (!buffer) {
+                log_error(logger, "[Worker %d] Error recibiendo OP_STORAGE_DELETE_TAG", worker_id);
+                break;
+            }
+
+            int offset = 0;
+            int query_id = 0;
+
+            memcpy(&query_id, buffer + offset, sizeof(int));
+            offset += sizeof(int);
+
+            char* file = deserializar_string(buffer, &offset);
+            char* tag  = deserializar_string(buffer, &offset);
+
+            fs_result_t r = fs_delete_tag(file, tag, query_id);
+            int resultado = (int)r;
+
+            // Enviar el código de resultado al Worker
+            send(cliente_fd, &resultado, sizeof(int), 0);
+
+            free(file);
+            free(tag);
+            free(buffer);
+
+            break;
+        }
+
         default:
             log_warning(logger, "[Worker %d] Operación desconocida recibida: %d",
                         worker_id, cod_op);

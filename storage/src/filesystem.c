@@ -394,7 +394,7 @@ void fs_destruir(void) {
 }
 
 
-// --------- Operaciones públicas (CREATE, TRUNCATE, READ, WRITE) ---------
+// --------- Operaciones públicas  ---------
 
 fs_result_t fs_crear_file_tag(const char* file, const char* tag, int query_id) {
     usleep(retardo_operacion * 1000);
@@ -783,6 +783,281 @@ fs_result_t fs_tag_file(const char* file, const char* tag_origen, const char* ta
     free(meta_destino);
     free(logi_origen);
     free(logi_destino);
+
+    return FS_OK;
+}
+
+fs_result_t fs_commit_tag(const char* file, const char* tag, int query_id)
+{
+    // Retardo general de la operación
+    usleep(retardo_operacion * 1000);
+
+    t_config* metadata = metadata_abrir(file, tag);
+    if (!metadata) {
+        log_error(logger, "COMMIT sobre File:Tag inexistente %s:%s", file, tag);
+        return FS_ERR_FILE_INEXISTENTE;
+    }
+
+    const char* estado = config_get_string_value(metadata, "ESTADO");
+    if (estado && strcmp(estado, "COMMITED") == 0) {
+        // Ya estaba confirmado: no hacemos nada (enunciado lo dice explícitamente)
+        log_info(logger,
+                 "##%d - Commit de File:Tag %s:%s (ya se encontraba COMMITED, no se realizan cambios)",
+                 query_id, file, tag);
+        metadata_guardar_y_cerrar(metadata);
+        return FS_OK;
+    }
+
+    int cant_bloques_logicos = 0;
+    int* bloques = leer_lista_bloques(metadata, &cant_bloques_logicos);
+
+    // Si no tiene bloques, simplemente marcamos COMMITED y salimos
+    if (!bloques || cant_bloques_logicos == 0) {
+        config_set_value(metadata, "ESTADO", "COMMITED");
+        metadata_guardar_y_cerrar(metadata);
+        free(bloques);
+
+        log_info(logger, "##%d - Commit de File:Tag %s:%s (sin bloques)", query_id, file, tag);
+        return FS_OK;
+    }
+
+    // Buffer para leer cada bloque físico
+    void* buffer = malloc(BLOCK_SIZE);
+    if (!buffer) {
+        metadata_guardar_y_cerrar(metadata);
+        free(bloques);
+        return FS_ERR_ERROR_INTERNO;
+    }
+
+    for (int i = 0; i < cant_bloques_logicos; i++) {
+
+        // Retardo por acceso a bloque (enunciado)
+        usleep(retardo_acceso_bloque * 1000);
+
+        int bloque_fisico = bloques[i];
+        char* path_fisica = path_physical_block(bloque_fisico);
+
+        FILE* f = fopen(path_fisica, "rb");
+        if (!f) {
+            log_error(logger,
+                      "COMMIT: no se pudo abrir bloque físico %s (bloque %d) para lectura",
+                      path_fisica, bloque_fisico);
+            free(path_fisica);
+            free(buffer);
+            free(bloques);
+            metadata_guardar_y_cerrar(metadata);
+            return FS_ERR_ERROR_INTERNO;
+        }
+
+        size_t leidos = fread(buffer, 1, BLOCK_SIZE, f);
+        fclose(f);
+
+        // Si leyó menos, rellenamos con ceros (igual que en READ)
+        if (leidos < (size_t)BLOCK_SIZE) {
+            memset((char*)buffer + leidos, 0, BLOCK_SIZE - leidos);
+        }
+
+        // 1) Calcular hash del contenido del bloque
+        char* hash_hex = fs_md5_block(buffer, BLOCK_SIZE);
+        if (!hash_hex) {
+            log_error(logger, "COMMIT: error calculando MD5 del bloque físico %d", bloque_fisico);
+            free(path_fisica);
+            free(buffer);
+            free(bloques);
+            metadata_guardar_y_cerrar(metadata);
+            return FS_ERR_ERROR_INTERNO;
+        }
+
+        // 2) Buscar si ya existe un bloque físico con ese contenido
+        int bloque_fisico_existente = fs_hash_index_find(hash_hex);
+
+        if (bloque_fisico_existente == -1) {
+            // No existe aún: agregamos el hash -> bloque_fisico actual
+            fs_hash_index_add(hash_hex, bloque_fisico);
+        } else if (bloque_fisico_existente != bloque_fisico) {
+            // Hay un bloque físico con el mismo contenido: deduplicar
+
+            // Ruta del bloque lógico actual
+            char* logical_path = path_logical_block(file, tag, (uint32_t)i);
+
+            // 2.a) Deslinkear el hard link al bloque físico actual
+            if (unlink(logical_path) == -1) {
+                log_error(logger,
+                          "COMMIT: error eliminando hard link lógico %s: %s",
+                          logical_path, strerror(errno));
+            } else {
+                log_info(logger,
+                         "##%d - %s:%s Se eliminó el hard link del bloque lógico %d al bloque físico %d",
+                         query_id, file, tag, i, bloque_fisico);
+            }
+
+            // 2.b) Crear link al bloque físico ya existente
+            char* path_fisica_existente = path_physical_block(bloque_fisico_existente);
+            if (link(path_fisica_existente, logical_path) == -1) {
+                log_error(logger,
+                          "COMMIT: error creando nuevo hard link %s -> %s: %s",
+                          logical_path, path_fisica_existente, strerror(errno));
+            } else {
+                log_info(logger,
+                         "##%d - %s:%s Se agregó el hard link del bloque lógico %d al bloque físico %d",
+                         query_id, file, tag, i, bloque_fisico_existente);
+                // Log explícito de reasignación (deduplicación)
+                log_info(logger,
+                         "##%d - %s:%s Bloque Lógico %d se reasigna de %d a %d",
+                         query_id, file, tag, i, bloque_fisico, bloque_fisico_existente);
+            }
+
+            // 2.c) Si el bloque físico anterior quedó con un solo link (el propio archivo físico),
+            //      quiere decir que ningún bloque lógico lo usa -> liberar en bitmap
+            struct stat st;
+            if (stat(path_fisica, &st) == 0 && st.st_nlink == 1) {
+                liberar_bloque_fisico(bloque_fisico, query_id);
+            }
+
+            // Actualizar metadata para el bloque lógico i
+            bloques[i] = bloque_fisico_existente;
+
+            free(path_fisica_existente);
+            free(logical_path);
+        }
+
+        free(hash_hex);
+        free(path_fisica);
+    }
+
+    free(buffer);
+
+    // Guardar la nueva lista de bloques (por si hubo reasignaciones de nro de bloque físico)
+    escribir_lista_bloques(metadata, bloques, cant_bloques_logicos);
+
+    // Cambiar estado a COMMITED
+    config_set_value(metadata, "ESTADO", "COMMITED");
+    metadata_guardar_y_cerrar(metadata);
+
+    free(bloques);
+
+    log_info(logger, "##%d - Commit de File:Tag %s:%s", query_id, file, tag);
+
+    return FS_OK;
+}
+
+fs_result_t fs_delete_tag(const char* file, const char* tag, int query_id)
+{
+    usleep(retardo_operacion * 1000);
+
+    // 1) Verificar que el File:Tag exista
+    if (!file_tag_existe(file, tag)) {
+        log_error(logger, "DELETE_TAG sobre File:Tag inexistente %s:%s", file, tag);
+        return FS_ERR_TAG_INEXISTENTE;
+    }
+
+    // 2) Abrir metadata para leer la lista de bloques
+    t_config* metadata = metadata_abrir(file, tag);
+    if (!metadata) {
+        log_error(logger, "DELETE_TAG no pudo abrir metadata de %s:%s", file, tag);
+        return FS_ERR_ERROR_INTERNO;
+    }
+
+    int cant_bloques = 0;
+    int* bloques = leer_lista_bloques(metadata, &cant_bloques);
+
+    // 3) Eliminar hard-links de logical_blocks y liberar bloques físicos si corresponde
+    for (int i = cant_bloques - 1; i >= 0; i--) {
+        int bloque_fisico = bloques[i];
+
+        char* logical_path = path_logical_block(file, tag, i);
+        if (unlink(logical_path) == -1) {
+            log_error(logger,
+                      "Error eliminando hard link lógico %s (File:Tag %s:%s, bloque lógico %d): %s",
+                      logical_path, file, tag, i, strerror(errno));
+        } else {
+            log_info(logger,
+                     "##%d - %s:%s Se eliminó el hard link del bloque lógico %d al bloque físico %d",
+                     query_id, file, tag, i, bloque_fisico);
+        }
+        free(logical_path);
+
+        // Ver si el bloque físico quedó sin referencias (solo 1 hard link → el propio archivo de bloque)
+        char* physical_path = path_physical_block(bloque_fisico);
+        struct stat st;
+        if (stat(physical_path, &st) == 0) {
+            if (st.st_nlink == 1) {
+                // Nadie más lo referencia → liberar en el bitmap
+                liberar_bloque_fisico(bloque_fisico, query_id);
+            }
+        }
+        free(physical_path);
+    }
+
+    // No vamos a volver a guardar metadata; simplemente la destruimos y borramos el archivo.
+    config_destroy(metadata);
+    free(bloques);
+
+    // 4) Borrar metadata.config y el directorio logical_blocks
+    char* meta_path = path_metadata(file, tag);
+    unlink(meta_path);
+    free(meta_path);
+
+    char* logical_dir = path_logical_blocks_dir(file, tag);
+
+    // Por las dudas, limpiar cualquier archivo colgado en logical_blocks (no debería haber, pero es defensivo)
+    DIR* dir = opendir(logical_dir);
+    if (dir) {
+        struct dirent* ent;
+        while ((ent = readdir(dir)) != NULL) {
+            if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
+                continue;
+
+            char* extra = string_from_format("%s/%s", logical_dir, ent->d_name);
+            unlink(extra);
+            free(extra);
+        }
+        closedir(dir);
+    }
+
+    // Intentar borrar el directorio logical_blocks
+    if (rmdir(logical_dir) == -1) {
+        log_error(logger, "Error eliminando directorio logical_blocks %s: %s",
+                  logical_dir, strerror(errno));
+    }
+    free(logical_dir);
+
+    // 5) Borrar el directorio del tag
+    char* tag_dir = path_tag_dir(file, tag);
+    if (rmdir(tag_dir) == -1) {
+        log_error(logger, "Error eliminando directorio de tag %s: %s",
+                  tag_dir, strerror(errno));
+    }
+    free(tag_dir);
+
+    // 6) Si el directorio del File quedó vacío (sin otros tags), se elimina el File completo
+    char* file_dir = path_file_dir(file);
+    DIR* dir_file = opendir(file_dir);
+    if (dir_file) {
+        bool vacio = true;
+        struct dirent* ent;
+        while ((ent = readdir(dir_file)) != NULL) {
+            if (strcmp(ent->d_name, ".") != 0 && strcmp(ent->d_name, "..") != 0) {
+                // Quedó al menos otro tag u otro archivo
+                vacio = false;
+                break;
+            }
+        }
+        closedir(dir_file);
+
+        if (vacio) {
+            if (rmdir(file_dir) == -1) {
+                log_error(logger, "Error eliminando directorio de File %s: %s",
+                          file_dir, strerror(errno));
+            } else {
+                log_info(logger, "Directorio del File %s eliminado al no quedar tags", file);
+            }
+        }
+    }
+    free(file_dir);
+
+    // 7) Log final de la operación
+    log_info(logger, "##%d - Tag Eliminado %s:%s", query_id, file, tag);
 
     return FS_OK;
 }
