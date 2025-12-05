@@ -7,6 +7,7 @@ t_list* tabla_de_marcos = NULL;
 t_list* lista_tablas_paginas = NULL;
 int TAM_PAGINA = 0;
 int CANT_MARCOS = 0;
+
 // privadas 
 static char* aux_path_buscado = NULL;
 static int aux_nro_pagina_buscado = -1;
@@ -97,6 +98,61 @@ t_entrada_pagina* buscar_pagina_en_tabla(t_tabla_paginas* tabla, int nro_pagina)
     return (t_entrada_pagina*) list_find(tabla->paginas, _es_pagina_buscada);
 }
 
+//funciones sobre frames de la "ram" - leer y escribir
+void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int tamanio_datos){
+    t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
+    t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
+    if (pagina_buscada == NULL){
+        //TODO: page fault
+    }
+    if(pagina_buscada!=NULL) {
+        int frame = pagina_buscada->marco_asignado;
+        //int dir_fisica = espacio_memoria + (frame* TAM_PAGINA) + offset;
+        void* dir_fisica = (char*)espacio_memoria + (frame * TAM_PAGINA) + offset;
+        memcpy(dir_fisica, datos, tamanio_datos);
+
+        //actualizo U y M en la global, la que se revisa en los algoritmos
+        t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, frame);
+        
+        marco_fisico->bit_uso = true;
+        marco_fisico->bit_modificado = true;
+        
+        usleep(retardo_memoria* 1000);
+    }
+
+}
+
+void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer) {
+    
+    usleep(retardo_memoria * 1000); 
+
+    t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
+    t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
+
+    if (pagina_buscada == NULL) {
+        log_debug(logger, "Page Fault (Lectura): %s - Pag %d", path, num_pag);
+        // TODO: cargar_pagina_en_memoria(...)
+        // pagina_buscada = buscar_pagina_en_tabla(...)
+        
+        // Si sigue siendo NULL después de cargar, es un error grave
+        if (pagina_buscada == NULL) return NULL;
+    }
+    
+    // Preparar el buffer para devolver los datos
+    void* buffer_leido = malloc(tamanio_leer);
+
+    int frame = pagina_buscada->marco_asignado;
+    void* dir_fisica = (char*)espacio_memoria + (frame * TAM_PAGINA) + offset;
+    memcpy(buffer_leido, dir_fisica, tamanio_leer); //copia de la memoria al buffer
+
+    // actualizo U
+    t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, frame);
+    marco_fisico->bit_uso = true;
+    
+    log_debug(logger, "Lectura OK en Marco %d", frame);
+    
+    return buffer_leido;
+}
 
 //clean up
 
@@ -119,5 +175,6 @@ void finalizar_memoria(void) {
     if (espacio_memoria != NULL) free(espacio_memoria);
     if (tabla_de_marcos != NULL) list_destroy_and_destroy_elements(tabla_de_marcos, _destruir_marco);
     if (lista_tablas_paginas != NULL) list_destroy_and_destroy_elements(lista_tablas_paginas, _destruir_tabla);
+    log_debug(logger,"finaliza memoria correctamente");
 }
 
