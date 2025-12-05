@@ -227,6 +227,37 @@ void* atender_worker(void* arg) {
             free(tag);
             free(buffer);
             break;
+        } 
+        
+        case OP_STORAGE_TAG: {
+            int size = 0;
+            void* buffer = recibir_buffer(&size, cliente_fd);
+            if (!buffer) {
+                log_error(logger, "[Worker %d] Error recibiendo OP_STORAGE_TAG", worker_id);
+                break;
+            }
+
+            int offset = 0;
+            int query_id = 0;
+
+            memcpy(&query_id, buffer + offset, sizeof(int));
+            offset += sizeof(int);
+
+            char* file = deserializar_string(buffer, &offset);
+            char* tag_origen = deserializar_string(buffer, &offset);
+            char* tag_destino = deserializar_string(buffer, &offset);
+
+            fs_result_t r = fs_tag_file(file, tag_origen, tag_destino, query_id);
+            int resultado = (int)r;
+
+            send(cliente_fd, &resultado, sizeof(int), 0);
+
+            free(file);
+            free(tag_origen);
+            free(tag_destino);
+            free(buffer);
+
+            break;
         }
 
         default:

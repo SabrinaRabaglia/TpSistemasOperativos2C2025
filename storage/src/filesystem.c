@@ -14,10 +14,16 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <commons/crypto.h>
+#include <commons/collections/dictionary.h>
+#include <dirent.h>
+
+
 // --------- Variables internas ---------
 
 t_bitarray* bitmap = NULL;
 int cant_bloques = 0;
+fs_hash_index_t* hash_index = NULL;
 
 static char* path_bitmap = NULL;
 static char* path_blocks_dir = NULL;
@@ -340,20 +346,53 @@ void fs_inicializar(void) {
         crear_blocks_y_files_dirs();
         bitmap_cargar_existente();
     }
+
+    fs_hash_index_load(path_hash_index);
 }
 
 void fs_destruir(void) {
+
+    // 1) Hash index
+    if (hash_index) {
+
+        if (hash_index->cfg)
+            config_destroy(hash_index->cfg);
+
+        if (hash_index->map)
+            dictionary_destroy_and_destroy_elements(hash_index->map, free);
+
+        free(hash_index);
+        hash_index = NULL;
+    }
+
+    // 2) Bitmap
     if (bitmap) {
-        void* data = bitmap->bitarray;
-        bitarray_destroy(bitmap);
-        free(data);
+        bitarray_destroy(bitmap);  // libera struct + bitarray interno
         bitmap = NULL;
     }
+
+
+    // 3) Paths
     free(path_bitmap);
     free(path_blocks_dir);
     free(path_files_dir);
     free(path_hash_index);
+
+    path_bitmap     = NULL;
+    path_blocks_dir = NULL;
+    path_files_dir  = NULL;
+    path_hash_index = NULL;
+
+    // 4) Estructuras auxiliares globales (si vienen de inicializar_estructuras.h)
+    free(blocks);
+    blocks = NULL;
+
+    if (dir_fs) {
+        free(dir_fs);
+        dir_fs = NULL;
+    }
 }
+
 
 // --------- Operaciones públicas (CREATE, TRUNCATE, READ, WRITE) ---------
 
@@ -628,3 +667,214 @@ fs_result_t fs_escribir_bloque(const char* file, const char* tag, uint32_t nro_b
 
     return FS_OK;
 }
+
+fs_result_t fs_tag_file(const char* file, const char* tag_origen, const char* tag_destino, int query_id)
+{
+    // ---- 1) Verificar existencia del File ----
+    char* path_file = path_file_dir(file);
+    if (access(path_file, F_OK) != 0) {
+        free(path_file);
+        return FS_ERR_FILE_INEXISTENTE;
+    }
+
+    // ---- 2) Verificar existencia del tag origen ----
+    char* path_tag_origen = path_tag_dir(file, tag_origen);
+    if (access(path_tag_origen, F_OK) != 0) {
+        free(path_file);
+        free(path_tag_origen);
+        return FS_ERR_TAG_INEXISTENTE;
+    }
+
+    // ---- 3) Verificar inexistencia del tag destino ----
+    char* path_tag_destino = path_tag_dir(file, tag_destino);
+    if (access(path_tag_destino, F_OK) == 0) {
+        free(path_file);
+        free(path_tag_origen);
+        free(path_tag_destino);
+        return FS_ERR_TAG_PREEXISTENTE;
+    }
+
+    // Crear estructura del tag destino
+    mkdir(path_tag_destino, 0777);
+
+    char* meta_origen   = path_metadata(file, tag_origen);
+    char* meta_destino  = path_metadata(file, tag_destino);
+
+    char* logi_origen   = path_logical_blocks_dir(file, tag_origen);
+    char* logi_destino  = path_logical_blocks_dir(file, tag_destino);
+
+    mkdir(logi_destino, 0777);
+
+    // ---- 4) Copiar metadata ----
+    t_config* meta = config_create(meta_origen);
+    if (!meta) {
+
+        // cleanup
+        free(path_file);
+        free(path_tag_origen);
+        free(path_tag_destino);
+        free(meta_origen);
+        free(meta_destino);
+        free(logi_origen);
+        free(logi_destino);
+
+        return FS_ERR_ERROR_INTERNO;
+    }
+
+    config_set_value(meta, "ESTADO", "WORK_IN_PROGRESS");
+    config_save_in_file(meta, meta_destino);
+    config_destroy(meta);
+
+    // ---- 5) Copiar hardlinks de bloques ----
+    DIR* dir = opendir(logi_origen);
+    if (!dir) {
+
+        free(path_file);
+        free(path_tag_origen);
+        free(path_tag_destino);
+        free(meta_origen);
+        free(meta_destino);
+        free(logi_origen);
+        free(logi_destino);
+
+        return FS_ERR_ERROR_INTERNO;
+    }
+
+    struct dirent* ent;
+
+    while ((ent = readdir(dir)) != NULL) {
+
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
+            continue;
+
+        char* src = string_from_format("%s/%s", logi_origen,  ent->d_name);
+        char* dst = string_from_format("%s/%s", logi_destino, ent->d_name);
+
+        if (link(src, dst) != 0) {
+
+            closedir(dir);
+            free(src);
+            free(dst);
+
+            free(path_file);
+            free(path_tag_origen);
+            free(path_tag_destino);
+            free(meta_origen);
+            free(meta_destino);
+            free(logi_origen);
+            free(logi_destino);
+
+            return FS_ERR_ERROR_INTERNO;
+        }
+
+        free(src);
+        free(dst);
+    }
+
+    closedir(dir);
+
+    log_info(logger, "##%d - Tag creado %s:%s", query_id, file, tag_destino);
+
+    // Limpieza final
+    free(path_file);
+    free(path_tag_origen);
+    free(path_tag_destino);
+    free(meta_origen);
+    free(meta_destino);
+    free(logi_origen);
+    free(logi_destino);
+
+    return FS_OK;
+}
+
+// --------- Funcionalidades de HASH ---------
+
+char* fs_md5_block(void* data, size_t size) {
+    // crypto_md5 devuelve un string malloc'd de 32 caracteres hex
+    char* hash = crypto_md5(data, size);
+    return hash; 
+}
+
+void fs_hash_index_load(const char* path_blocks_hash_index) {
+
+    hash_index = malloc(sizeof(fs_hash_index_t));
+    hash_index->cfg = config_create(path_blocks_hash_index);
+    hash_index->map = dictionary_create();
+
+    if (!hash_index->cfg) {
+        // Si no existe el archivo, crearlo vacío
+        FILE* f = fopen(path_blocks_hash_index, "w");
+        if (f) fclose(f);
+        hash_index->cfg = config_create(path_blocks_hash_index);
+    }
+
+    // Cargar todas las entradas del archivo config
+    t_list* keys = config_keys(hash_index->cfg);
+    for (int i = 0; i < list_size(keys); i++) {
+        char* hash = list_get(keys, i);
+        char* block_str = config_get_string_value(hash_index->cfg, hash);
+        int block_num = atoi(block_str);
+
+        dictionary_put(hash_index->map, strdup(hash), int_to_ptr(block_num));
+    }
+
+    list_destroy(keys);
+}
+
+static void _hash_index_add_entry(char* hash, void* value) {
+    char* num = string_from_format("%d", ptr_to_int(value));
+    config_set_value(hash_index->cfg, hash, num);
+    free(num);
+}
+
+void fs_hash_index_save(void) {
+
+    if (!hash_index || !hash_index->cfg)
+        return;
+
+    // Eliminar todas las claves actuales del config
+    t_list* keys = config_keys(hash_index->cfg);
+    for (int i = 0; i < list_size(keys); i++) {
+        char* key = list_get(keys, i);
+        config_remove_key(hash_index->cfg, key);
+    }
+    list_destroy(keys);
+
+    // Volcar nuevamente las entradas del dictionary al config
+    dictionary_iterator(hash_index->map, _hash_index_add_entry);
+
+    // Guardar en disco
+    config_save(hash_index->cfg);
+}
+
+int fs_hash_index_find(const char* hash_hex) {
+
+    // Por seguridad
+    if (!hash_index || !hash_index->map || !hash_hex)
+        return -1;
+
+    if (dictionary_has_key(hash_index->map, hash_hex)) {
+        return ptr_to_int(dictionary_get(hash_index->map, hash_hex));
+    }
+
+    return -1;
+}
+
+void fs_hash_index_add(const char* hash_hex, int block_num) {
+
+    // Si el índice no está inicializado o el hash es inválido, no hacemos nada
+    if (!hash_index || !hash_index->map || !hash_index->cfg || !hash_hex)
+        return;
+
+    if (!dictionary_has_key(hash_index->map, hash_hex)) {
+
+        dictionary_put(hash_index->map, strdup(hash_hex), int_to_ptr(block_num));
+
+        char* num = string_from_format("%d", block_num);
+        config_set_value(hash_index->cfg, hash_hex, num);
+        free(num);
+
+        config_save(hash_index->cfg);
+    }
+}
+
