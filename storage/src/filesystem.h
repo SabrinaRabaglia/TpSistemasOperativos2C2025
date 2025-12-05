@@ -6,6 +6,8 @@
 #include <commons/config.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <commons/collections/dictionary.h>
+
 
 // Bitmap
 extern t_bitarray* bitmap;
@@ -18,6 +20,7 @@ typedef enum {
     FS_ERR_ESPACIO_INSUFICIENTE,
     FS_ERR_ESCRITURA_NO_PERMITIDA,
     FS_ERR_FUERA_DE_RANGO,
+    FS_ERR_TAG_PREEXISTENTE,
     FS_ERR_ERROR_INTERNO
 } fs_result_t;
 
@@ -30,5 +33,22 @@ fs_result_t fs_truncar(const char* file, const char* tag, uint32_t nuevo_tamanio
 // Bloques lógicos
 fs_result_t fs_leer_bloque(const char* file, const char* tag, uint32_t nro_bloque_logico, void* buffer_out, int query_id);
 fs_result_t fs_escribir_bloque(const char* file, const char* tag, uint32_t nro_bloque_logico, const void* buffer_in, int query_id);
+
+// ---- HASH INDEX ----
+typedef struct {
+    t_config* cfg;
+    t_dictionary* map;
+} fs_hash_index_t;
+
+extern fs_hash_index_t* hash_index;
+
+char* fs_md5_block(void* data, size_t size);
+void fs_hash_index_load(const char* path);
+void fs_hash_index_save(void);
+int  fs_hash_index_find(const char* hash_hex);
+void fs_hash_index_add(const char* hash_hex, int block_num);
+
+// ---- TAG FILE ----
+fs_result_t fs_tag_file(const char* file, const char* tag_origen, const char* tag_destino, int query_id);
 
 #endif
