@@ -3,7 +3,7 @@
 
 typedef enum {
     MENSAJE = 1,
-    PAQUETE,
+    PAQUETE = 2,
     CREATE_FILE,
     TRUNCATE_FILE,
     WRITE_FILE,
@@ -16,7 +16,16 @@ typedef enum {
     FLUSH_FILE,
     DELETE_FILE,
     QUERY_OK,
-    QUERY_FINISHED
+    QUERY_FINISHED,
+
+    OP_STORAGE_HANDSHAKE = 10,
+    OP_STORAGE_CREATE    = 11,
+    OP_STORAGE_TRUNCATE  = 12,
+    OP_STORAGE_READ_BLOCK  = 13,
+    OP_STORAGE_WRITE_BLOCK = 14,
+    OP_STORAGE_TAG          = 15,
+    OP_STORAGE_COMMIT_TAG   = 16,
+    OP_STORAGE_DELETE_TAG   = 17
 } op_code;
 
 #endif /* PROTOCOL_H_ */
