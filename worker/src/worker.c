@@ -11,6 +11,7 @@
 
 //worker.c
 int main(int argc, char* argv[]) {
+    int tam_bloque = 0;
 
     if (argc != 3) {
         perror("Error: Se esperan exactamente dos parámetros.\n");
@@ -21,26 +22,45 @@ int main(int argc, char* argv[]) {
     int id_actual = atoi(argv[2]);
     inicializar_worker(path_config); 
 
+
     int conexion_storage = conectar_a_storage();
     enviar_pedido_BLOCKSIZE_a_storage(conexion_storage);
     
-    // Recibir respuesta
+    // Recibir respuesta - tamaño del bloque
     int cod_op = recibir_operacion(conexion_storage);
     if (cod_op == MENSAJE) {
         int size = 0;
         int* respuesta = recibir_buffer(&size, conexion_storage);
         log_info(logger, "Respuesta del Storage: %d", *respuesta);
+        tam_bloque = *respuesta;
         free(respuesta);
     } else {
         log_error(logger, "Operación desconocida recibida: %d", cod_op);
     }
 
+//test ¿ 
+//tam_bloque = 128; 
+//int conexion_storage = 0;
+
+//hasta aca 
+
+    int tam_memoria = config_get_int_value(config, "TAM_MEMORIA");
+
+
+    inicializar_memoria_worker(tam_memoria, tam_bloque);
+
+    //test
+    //test_escritura_memoria();
+    //test_lectura_memoria();
+    //test_reemplazo_clock();
+    //test_reemplazo_lru();
+
     int conexion_master = conectar_a_master(id_actual); 
     enviar_ID_WORKER_a_master (conexion_master, id_actual);
     log_info(logger, "Worker (ID: %d) listo y esperando querys...", id_actual);
+    
 
-
-    //Lógica del modulo
+    //logica del modulo
     
     activar_QI(conexion_master, conexion_storage); 
 
