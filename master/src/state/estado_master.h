@@ -21,6 +21,7 @@ typedef struct {
     char* path_query;
     int   socket_query_control;
     e_estado_query estado;
+    int   pc;  // Program Counter: línea actual de la query
 } t_query;
 
 // Representa una conexión de Query Control
@@ -47,5 +48,7 @@ void encolar_en_ready(t_query* query);                                      // E
 t_query* obtener_proxima_query_ready(void);                                // Obtiene según algoritmo configurado
 int cantidad_en_ready(void);                                                // Cantidad de elementos en READY (útil para logs)
 void asociar_query_a_conexion(int socket_query_control, t_query* query);   // Asocia la query al dueño (Query Control) para poder limpiarla/identificarla luego
+void incrementar_pc_query(t_query* query);                                  // Incrementa el PC de una query
+t_query* buscar_query_en_exec(int query_id);                               // Busca una query en EXEC por su ID
 
 #endif

@@ -49,6 +49,7 @@ t_query* crear_query(int socket_query_control, const char* path_query, int prior
     query->path_query            = strdup(path_query ? path_query : "");
     query->socket_query_control  = socket_query_control;
     query->estado                = QUERY_READY;
+    query->pc                    = 1;  // Inicia en la línea 1
     return query;
 }
 
@@ -134,6 +135,26 @@ static void _liberar_conexion_query_control(void* elemento) {
     if (!conexion) return;
     if (conexion->queries) list_destroy_and_destroy_elements(conexion->queries, _liberar_query);
     free(conexion);
+}
+
+void incrementar_pc_query(t_query* query) {
+    if (query) {
+        query->pc++;
+    }
+}
+
+t_query* buscar_query_en_exec(int query_id) {
+    t_query* found = NULL;
+    pthread_mutex_lock(&MUTEX_READY);
+    for (int i = 0; i < list_size(LISTA_EXEC); i++) {
+        t_query* q = list_get(LISTA_EXEC, i);
+        if (q && q->query_id == query_id) {
+            found = q;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&MUTEX_READY);
+    return found;
 }
 
 void finalizar_estado_master(void) {
