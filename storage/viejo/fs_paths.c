@@ -1,5 +1,4 @@
 #define _POSIX_C_SOURCE 200809L
-#include "fs.h"
 #include <commons/string.h>
 #include <stdlib.h>
 

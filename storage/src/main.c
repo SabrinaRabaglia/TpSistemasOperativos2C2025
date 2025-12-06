@@ -1,10 +1,12 @@
-#include "storage.h"
 #include "inicializar_estructuras.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 
 t_log* storage_log = NULL;
+
+void crear_server_storage(void);
+void terminar_programa(t_log* logger, t_config* config_storage, t_config* config_superblock);
 
 int main(int argc, char* argv[]) {
     if (argc < 2) {

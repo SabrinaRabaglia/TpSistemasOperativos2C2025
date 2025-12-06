@@ -17,6 +17,16 @@
 #include <commons/crypto.h>
 #include <commons/collections/dictionary.h>
 #include <dirent.h>
+#include <stdint.h>
+
+// Algunas versiones de commons no traen estos helpers, los definimos nosotros
+#ifndef int_to_ptr
+#define int_to_ptr(value) ((void*)(intptr_t)(value))
+#endif
+
+#ifndef ptr_to_int
+#define ptr_to_int(ptr) ((int)(intptr_t)(ptr))
+#endif
 
 
 // --------- Variables internas ---------
@@ -371,26 +381,17 @@ void fs_destruir(void) {
         bitmap = NULL;
     }
 
-
     // 3) Paths
     free(path_bitmap);
     free(path_blocks_dir);
     free(path_files_dir);
     free(path_hash_index);
-
     path_bitmap     = NULL;
     path_blocks_dir = NULL;
     path_files_dir  = NULL;
     path_hash_index = NULL;
 
-    // 4) Estructuras auxiliares globales (si vienen de inicializar_estructuras.h)
-    free(blocks);
-    blocks = NULL;
-
-    if (dir_fs) {
-        free(dir_fs);
-        dir_fs = NULL;
-    }
+    // No hay más estructuras globales que liberar acá por ahora
 }
 
 
@@ -1067,35 +1068,59 @@ fs_result_t fs_delete_tag(const char* file, const char* tag, int query_id)
 char* fs_md5_block(void* data, size_t size) {
     // crypto_md5 devuelve un string malloc'd de 32 caracteres hex
     char* hash = crypto_md5(data, size);
-    return hash; 
+    return hash;
+}
+
+// Carga una entrada del config (hash -> "nro_bloque") al dictionary en memoria
+static void _hash_index_cfg_to_map(char* key, void* value) {
+    if (!key || !value) return;
+
+    // value es un char* con el número de bloque físico
+    int block_num = atoi((char*)value);
+
+    // Guardamos en el diccionario interno hash -> (int)block_num
+    dictionary_put(hash_index->map, strdup(key), int_to_ptr(block_num));
 }
 
 void fs_hash_index_load(const char* path_blocks_hash_index) {
 
     hash_index = malloc(sizeof(fs_hash_index_t));
-    hash_index->cfg = config_create(path_blocks_hash_index);
-    hash_index->map = dictionary_create();
+    if (!hash_index) {
+        log_error(logger, "No se pudo reservar memoria para hash_index");
+        return;
+    }
+
+    // config_create no acepta const char* en la commons vieja, casteamos
+    hash_index->cfg = config_create((char*)path_blocks_hash_index);
 
     if (!hash_index->cfg) {
-        // Si no existe el archivo, crearlo vacío
+        // Si no existe el archivo, lo creamos vacío y volvemos a intentar
         FILE* f = fopen(path_blocks_hash_index, "w");
         if (f) fclose(f);
-        hash_index->cfg = config_create(path_blocks_hash_index);
+
+        hash_index->cfg = config_create((char*)path_blocks_hash_index);
+        if (!hash_index->cfg) {
+            log_error(logger,
+                      "No se pudo crear/abrir blocks_hash_index.config en %s",
+                      path_blocks_hash_index);
+            free(hash_index);
+            hash_index = NULL;
+            return;
+        }
     }
 
-    // Cargar todas las entradas del archivo config
-    t_list* keys = config_keys(hash_index->cfg);
-    for (int i = 0; i < list_size(keys); i++) {
-        char* hash = list_get(keys, i);
-        char* block_str = config_get_string_value(hash_index->cfg, hash);
-        int block_num = atoi(block_str);
+    hash_index->map = dictionary_create();
 
-        dictionary_put(hash_index->map, strdup(hash), int_to_ptr(block_num));
-    }
-
-    list_destroy(keys);
+    // En vez de config_keys(), usamos directamente cfg->properties
+    // t_config en commons es:
+    //   typedef struct {
+    //       char *path;
+    //       t_dictionary *properties;
+    //   } t_config;
+    dictionary_iterator(hash_index->cfg->properties, _hash_index_cfg_to_map);
 }
 
+// Vuelca una entrada del dictionary en memoria al t_config (para luego guardar en disco)
 static void _hash_index_add_entry(char* hash, void* value) {
     char* num = string_from_format("%d", ptr_to_int(value));
     config_set_value(hash_index->cfg, hash, num);
@@ -1107,13 +1132,11 @@ void fs_hash_index_save(void) {
     if (!hash_index || !hash_index->cfg)
         return;
 
-    // Eliminar todas las claves actuales del config
-    t_list* keys = config_keys(hash_index->cfg);
-    for (int i = 0; i < list_size(keys); i++) {
-        char* key = list_get(keys, i);
-        config_remove_key(hash_index->cfg, key);
+    // Limpiamos todas las propiedades actuales del config
+    if (hash_index->cfg->properties) {
+        dictionary_destroy_and_destroy_elements(hash_index->cfg->properties, free);
     }
-    list_destroy(keys);
+    hash_index->cfg->properties = dictionary_create();
 
     // Volcar nuevamente las entradas del dictionary al config
     dictionary_iterator(hash_index->map, _hash_index_add_entry);
@@ -1128,8 +1151,9 @@ int fs_hash_index_find(const char* hash_hex) {
     if (!hash_index || !hash_index->map || !hash_hex)
         return -1;
 
-    if (dictionary_has_key(hash_index->map, hash_hex)) {
-        return ptr_to_int(dictionary_get(hash_index->map, hash_hex));
+    // dictionary_* no recibe const, casteamos
+    if (dictionary_has_key(hash_index->map, (char*)hash_hex)) {
+        return ptr_to_int(dictionary_get(hash_index->map, (char*)hash_hex));
     }
 
     return -1;
@@ -1141,15 +1165,17 @@ void fs_hash_index_add(const char* hash_hex, int block_num) {
     if (!hash_index || !hash_index->map || !hash_index->cfg || !hash_hex)
         return;
 
-    if (!dictionary_has_key(hash_index->map, hash_hex)) {
+    if (!dictionary_has_key(hash_index->map, (char*)hash_hex)) {
 
+        // 1) Actualizar el diccionario en memoria
         dictionary_put(hash_index->map, strdup(hash_hex), int_to_ptr(block_num));
 
+        // 2) Actualizar el config para poder persistirlo
         char* num = string_from_format("%d", block_num);
-        config_set_value(hash_index->cfg, hash_hex, num);
+        config_set_value(hash_index->cfg, (char*)hash_hex, num);
         free(num);
 
+        // 3) Guardar en disco
         config_save(hash_index->cfg);
     }
 }
-

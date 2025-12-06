@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-typedef enum {
+/*typedef enum {
     MENSAJE = 1,
     PAQUETE = 2,
 
@@ -15,7 +15,7 @@ typedef enum {
     OP_STORAGE_TAG          = 15,
     OP_STORAGE_COMMIT_TAG   = 16,
     OP_STORAGE_DELETE_TAG   = 17
-} op_code;
+} op_code;*/
 
 // PROTOTIPOS de protocol.c
 int proto_send_frame(int fd, uint32_t opcode, const void* payload, uint32_t length);

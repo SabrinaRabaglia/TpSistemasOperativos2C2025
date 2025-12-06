@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
-#include "fs.h"
+
 #include "logger.h"
 #include <commons/config.h>
 #include <commons/string.h>
