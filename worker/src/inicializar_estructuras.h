@@ -18,6 +18,8 @@ extern int tam_memoria;
 extern int retardo_memoria;
 extern char* path_queries;
 
+extern char* algoritmo_reemplazo;
+
 
 
 //-------------prototipos de funciones

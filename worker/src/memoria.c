@@ -1,4 +1,5 @@
 #include "memoria.h"
+#include "algoritmos.h"
 #include <inicializar_estructuras.h>
 
 //  variables globles
@@ -7,12 +8,14 @@ t_list* tabla_de_marcos = NULL;
 t_list* lista_tablas_paginas = NULL;
 int TAM_PAGINA = 0;
 int CANT_MARCOS = 0;
+int cronometro_global = 0; //actualiza con cada acceso a memoria
 
 // privadas 
 static char* aux_path_buscado = NULL;
 static int aux_nro_pagina_buscado = -1;
 // Variable auxiliar para el borrado (desvinculación)
 static int aux_pag_a_borrar = -1;
+
 
 // --------------criterios de busqueda de cosas --------------------
 //estas funciones son los criterios q usa list_find , PRIVADAS DEL ARCHIVOO
@@ -46,12 +49,6 @@ t_marco* buscar_marco_libre() {
     return (t_marco*) list_find(tabla_de_marcos, _esta_libre);
 }
 
-// Helper: Placeholder para el algoritmo (LRU/CLOCK)
-t_marco* ejecutar_algoritmo_reemplazo() {
-    // TODO: Implementar lógica real de LRU o CLOCK-M 
-    log_warning(logger, "ALGORITMO REEMPLAZO: Aún no implementado. Devolviendo marco 0 a la fuerza.");
-    return (t_marco*) list_get(tabla_de_marcos, 0); 
-}
 
 // Helper: Simula enviar datos sucios al Storage (Flush)
 void enviar_escritura_a_storage(char* path, int nro_pagina, void* contenido) {
@@ -187,6 +184,7 @@ void inicializar_memoria_worker(int tam_memoria_total, int tam_pagina) {
         marco->esta_libre = true;       
         marco->bit_uso = false;
         marco->bit_modificado = false;
+        marco->timestamp_lru = 0;
         
         // Como no esta ocupada tampoco tiene "dueño" , el dueño es el tag:file que le corresponde
         marco->path_file_tag = NULL; 
@@ -224,6 +222,8 @@ void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int t
         
         marco_fisico->bit_uso = true;
         marco_fisico->bit_modificado = true;
+
+        marco_fisico->timestamp_lru = ++cronometro_global;//actualiza el contador del LRU
         
         usleep(retardo_memoria* 1000);
     }
@@ -262,6 +262,7 @@ void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer, int
     // actualizo U
     t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, frame);
     marco_fisico->bit_uso = true;
+    marco_fisico->timestamp_lru = ++cronometro_global;//actualiza el contador del LRU
     
     log_debug(logger, "Lectura OK en Marco %d", frame);
     
@@ -294,7 +295,7 @@ void finalizar_memoria(void) {
     log_debug(logger,"finaliza memoria correctamente");
 }
 
-
+/*
 //test de cosas locas :p
 void test_escritura_memoria() {
     printf("\n--- TEST DE ESCRITURA (Simulando HIT) ---\n");
@@ -415,3 +416,133 @@ void test_lectura_memoria() {
     if (resultado) free(resultado);
     printf("--- FIN TEST LECTURA ---\n");
 }
+
+void test_reemplazo_clock() {
+    printf("\n--- TEST REEMPLAZO (CLOCK-M) ---\n");
+
+    // 1. LLENAR LA MEMORIA (Simulamos que no hay lugar)
+    // Ocupamos todos los marcos con basura para forzar al algoritmo a trabajar
+    for(int i = 0; i < list_size(tabla_de_marcos); i++) {
+        t_marco* m = (t_marco*) list_get(tabla_de_marcos, i);
+        m->esta_libre = false;
+        m->path_file_tag = strdup("RELENO");
+        m->num_pagina = i;
+        // Seteamos bits "malos" (1,1) por defecto para que no los elija fácil
+        m->bit_uso = true;
+        m->bit_modificado = true; 
+    }
+
+    // 2. PREPARAR ESCENARIO ESPECÍFICO (Asumiendo que tenemos al menos 3 marcos)
+    if (CANT_MARCOS < 3) {
+        printf("⚠️ Error: El test necesita al menos 3 marcos en config.\n");
+        return;
+    }
+
+    // Marco 0: (1, 0) -> El Clock lo va a mirar, poner U=0 y seguir de largo.
+    t_marco* m0 = (t_marco*) list_get(tabla_de_marcos, 0);
+    m0->bit_uso = true; 
+    m0->bit_modificado = false;
+
+    // Marco 1: (1, 1) -> El Clock lo va a mirar, poner U=0 y seguir de largo.
+    t_marco* m1 = (t_marco*) list_get(tabla_de_marcos, 1);
+    m1->bit_uso = true; 
+    m1->bit_modificado = true;
+
+    // Marco 2: (0, 0) -> ¡LA VÍCTIMA! El Clock debería frenar acá.
+    t_marco* m2 = (t_marco*) list_get(tabla_de_marcos, 2);
+    m2->bit_uso = false; 
+    m2->bit_modificado = false;
+
+    printf("Escenario seteado:\n");
+    printf("Marco 0 (1,0) - Marco 1 (1,1) - Marco 2 (0,0) [VÍCTIMA ESPERADA]\n");
+
+
+    // 3. EJECUTAR CARGA (Disparar el reemplazo)
+    printf(">> Intentando cargar 'NUEVO_ARCHIVO' (Forzando desalojo)...\n");
+    cargar_pagina_en_memoria("NUEVO_ARCHIVO", 99, -1);
+
+
+    // 4. VERIFICAR RESULTADO
+    // Chequeamos si el Marco 2 es el que tiene el archivo nuevo
+    if (m2->num_pagina == 99 && strcmp(m2->path_file_tag, "NUEVO_ARCHIVO") == 0) {
+        printf("✅ ÉXITO: El algoritmo eligió correctamente al Marco 2.\n");
+    } else {
+        printf("❌ FALLO: El algoritmo no eligió al Marco 2.\n");
+        // Debug: Ver quién fue
+        for(int i=0; i<3; i++) {
+            t_marco* m = (t_marco*) list_get(tabla_de_marcos, i);
+            printf("Marco %d: %s (Pag %d)\n", i, m->path_file_tag, m->num_pagina);
+        }
+    }
+    
+    // Verificar que el Marco 0 haya quedado con U=0 (El clock pasó por ahí)
+    if (m0->bit_uso == false) {
+        printf("✅ ÉXITO: El puntero pasó por Marco 0 y le bajó el bit de Uso.\n");
+    } else {
+        printf("❌ FALLO: El Marco 0 sigue con U=1 (El clock no lo revisó).\n");
+    }
+
+    printf("--- FIN TEST CLOCK-M ---\n");
+}
+
+void test_reemplazo_lru() {
+    printf("\n--- TEST REEMPLAZO (LRU) ---\n");
+
+    // 1. LLENAR LA MEMORIA (Simulamos que no hay lugar)
+    // Ocupamos todos los marcos con basura
+    for(int i = 0; i < list_size(tabla_de_marcos); i++) {
+        t_marco* m = (t_marco*) list_get(tabla_de_marcos, i);
+        m->esta_libre = false;
+        // Liberamos nombre anterior si tenía para evitar leaks en el test
+        if(m->path_file_tag) free(m->path_file_tag); 
+        m->path_file_tag = strdup("RELLENO");
+        m->num_pagina = i;
+        // Seteamos un tiempo base alto
+        m->timestamp_lru = 1000 + i; 
+    }
+
+    // 2. PREPARAR ESCENARIO ESPECÍFICO
+    if (CANT_MARCOS < 3) {
+        printf("⚠️ Error: El test necesita al menos 3 marcos configurados.\n");
+        return;
+    }
+
+    // Marco 0: Acceso reciente (Time=500)
+    t_marco* m0 = (t_marco*) list_get(tabla_de_marcos, 0);
+    m0->timestamp_lru = 500;
+
+    // Marco 1: EL MÁS VIEJO (Time=10) -> ¡Esta debe ser la víctima!
+    t_marco* m1 = (t_marco*) list_get(tabla_de_marcos, 1);
+    m1->timestamp_lru = 10; 
+
+    // Marco 2: Acceso muy reciente (Time=900)
+    t_marco* m2 = (t_marco*) list_get(tabla_de_marcos, 2);
+    m2->timestamp_lru = 900;
+
+    printf("Escenario LRU seteado:\n");
+    printf("Marco 0 (T=500) - Marco 1 (T=10) [VÍCTIMA ESPERADA] - Marco 2 (T=900)\n");
+
+
+    // 3. EJECUTAR CARGA (Forzar desalojo)
+    printf(">> Intentando cargar 'ARCHIVO_NUEVO'...\n");
+    cargar_pagina_en_memoria("ARCHIVO_NUEVO", 99, -1);
+
+
+    // 4. VERIFICAR RESULTADO
+    // Chequeamos si el Marco 1 ahora tiene el archivo nuevo
+    if (m1->num_pagina == 99 && strcmp(m1->path_file_tag, "ARCHIVO_NUEVO") == 0) {
+        printf("✅ ÉXITO: LRU eligió correctamente al Marco 1 (Timestamp más bajo).\n");
+    } else {
+        printf("❌ FALLO: LRU eligió otro marco.\n");
+        // Debug para ver qué pasó
+        for(int i=0; i<3; i++) {
+            t_marco* m = (t_marco*) list_get(tabla_de_marcos, i);
+            printf("Marco %d: %s (Pag %d) - Time: %d\n", 
+                   i, m->path_file_tag, m->num_pagina, m->timestamp_lru);
+        }
+    }
+    
+    printf("--- FIN TEST LRU ---\n");
+}
+
+*/

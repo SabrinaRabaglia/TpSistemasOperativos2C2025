@@ -8,6 +8,7 @@
 #include <commons/collections/list.h>
 #include <commons/log.h>
 #include <commons/config.h>
+//#include "algoritmos.h"
 
 
 // frame real de la memoria interna
@@ -19,6 +20,8 @@ typedef struct {
     bool bit_uso;
     bool bit_modificado;   
     
+    int timestamp_lru;
+
     // util para cuando haya que desalojar
     char* path_file_tag; // Ej: "scripts/operaciones.txt:TAG"
     int num_pagina; 
@@ -60,9 +63,14 @@ void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer, int
 //t_marco* ejecutar_algoritmo_reemplazo();
 //t_marco* buscar_marco_libre();
 
-
-//test
+/*
 void test_escritura_memoria() ;
 void test_lectura_memoria();
+void test_reemplazo_clock();
+void test_reemplazo_lru();
+
+*/
+//test
+
 
 #endif 

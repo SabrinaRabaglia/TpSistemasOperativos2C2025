@@ -25,4 +25,4 @@ void activar_QI(int conexion_master, int conexion_storage);
 
 void inicializar_memoria_worker(int tam_memoria, int tam_bloque);
 
-#endif /* CLIENT_H_ */
+#endif 
