@@ -1,0 +1,31 @@
+#ifndef PROTOCOL_H_
+#define PROTOCOL_H_
+
+typedef enum {
+    MENSAJE = 1,
+    PAQUETE = 2,
+    CREATE_FILE,
+    TRUNCATE_FILE,
+    WRITE_FILE,
+    READ_FILE,
+    TAG_FILE,
+    FILE_CONTENT,
+    READ_RESULT,
+    EXECUTE_QUERY,
+    COMMIT_FILE,
+    FLUSH_FILE,
+    DELETE_FILE,
+    QUERY_OK,
+    QUERY_FINISHED,
+
+    OP_STORAGE_HANDSHAKE = 10,
+    OP_STORAGE_CREATE    = 11,
+    OP_STORAGE_TRUNCATE  = 12,
+    OP_STORAGE_READ_BLOCK  = 13,
+    OP_STORAGE_WRITE_BLOCK = 14,
+    OP_STORAGE_TAG          = 15,
+    OP_STORAGE_COMMIT_TAG   = 16,
+    OP_STORAGE_DELETE_TAG   = 17
+} op_code;
+
+#endif /* PROTOCOL_H_ */
