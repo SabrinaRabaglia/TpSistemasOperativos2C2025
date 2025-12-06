@@ -288,7 +288,7 @@ void manejar_worker(int socket_worker)
     while (1)
     {
         int cod_op = recibir_operacion(socket_worker);
-        
+        log_info(logger, "Este es el codigo de operacion: %d", cod_op);
         if (cod_op <= 0) {
             // Worker desconectado
             remover_worker(socket_worker);
