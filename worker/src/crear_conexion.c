@@ -26,7 +26,12 @@ void crear_client_worker_storage(){
         log_info(logger, "Respuesta del Storage: %d", *respuesta);
         free(respuesta);
     } else {
-        log_error(logger, "Operación desconocida recibida: %d", cod_op);
+        log_error(logger, "Operación desconocida recibida en el handshake: %d, cierro el worker", cod_op);
+        config_destroy(config);
+        log_destroy(logger);
+        //return EXIT_FAILURE;
+        //abort(;);
+        abort();
     }
      liberar_conexion(conexion_storage);
      log_info(logger, "Conexión con Storage cerrada");

@@ -322,6 +322,8 @@ static int _enviar_asignacion_al_worker(t_worker* w, t_query* q) {
     
     t_paquete* paquete = crear_paquete();
     paquete->codigo_operacion = EXECUTE_QUERY;
+    log_info(logger, "DEBUG: Voy a enviar OpCode: %d (Enum vale: %d)", 
+                paquete->codigo_operacion, EXECUTE_QUERY);
     
     // Enviamos: path_query (string) + PC (int)
     agregar_a_paquete(paquete, q->path_query, strlen(q->path_query) + 1);

@@ -9,7 +9,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 
-#include "protocol.h"
+//#include "protocol.h"
+#include <utils/protocol.h>
 
 static uint32_t g_block_size = 0;
 
