@@ -22,7 +22,7 @@ int main(int argc, char* argv[]) {
     int id_actual = atoi(argv[2]);
     inicializar_worker(path_config); 
 
-
+/*
     int conexion_storage = conectar_a_storage();
     enviar_pedido_BLOCKSIZE_a_storage(conexion_storage);
     
@@ -37,11 +37,21 @@ int main(int argc, char* argv[]) {
     } else {
         log_error(logger, "Operación desconocida recibida: %d", cod_op);
     }
+*/
+//test ¿ 
+tam_bloque = 128; 
+int conexion_storage = 0;
+
+//hasta aca 
 
     int tam_memoria = config_get_int_value(config, "TAM_MEMORIA");
 
 
     inicializar_memoria_worker(tam_memoria, tam_bloque);
+
+    //test
+    //test_escritura_memoria();
+    test_lectura_memoria();
 
     int conexion_master = conectar_a_master(id_actual); 
     enviar_ID_WORKER_a_master (conexion_master, id_actual);

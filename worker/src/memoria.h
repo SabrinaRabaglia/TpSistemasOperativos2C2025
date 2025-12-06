@@ -8,7 +8,7 @@
 #include <commons/collections/list.h>
 #include <commons/log.h>
 #include <commons/config.h>
-#include "memoria.h"
+
 
 // frame real de la memoria interna
 typedef struct {
@@ -47,10 +47,22 @@ extern int CANT_MARCOS;
 void inicializar_memoria_worker(int tam_memoria_total, int tam_pagina);
 void finalizar_memoria(void);
 
-t_tabla_paginas* obtener_tabla_de_paginas(char* path_archivo);
-t_entrada_pagina* buscar_pagina_en_tabla(t_tabla_paginas* tabla, int nro_pagina) ;
+//t_tabla_paginas* obtener_tabla_de_paginas(char* path_archivo);
+//t_entrada_pagina* buscar_pagina_en_tabla(t_tabla_paginas* tabla, int nro_pagina) ;
 
-void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer);
-void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int tamanio_datos);
+
+void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int tamanio_datos, int conexion_storage);
+
+void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer, int conexion_storage);
+
+//t_marco* cargar_pagina_en_memoria(char* archivo, int nro_pagina, void* contenido) ;
+
+//t_marco* ejecutar_algoritmo_reemplazo();
+//t_marco* buscar_marco_libre();
+
+
+//test
+void test_escritura_memoria() ;
+void test_lectura_memoria();
 
 #endif 

@@ -11,58 +11,19 @@ int CANT_MARCOS = 0;
 // privadas 
 static char* aux_path_buscado = NULL;
 static int aux_nro_pagina_buscado = -1;
+// Variable auxiliar para el borrado (desvinculación)
+static int aux_pag_a_borrar = -1;
 
-void inicializar_memoria_worker(int tam_memoria_total, int tam_pagina) {
-    TAM_PAGINA = tam_pagina;
-
-    // malloc de la memoria interna
-    espacio_memoria = malloc(tam_memoria_total);
-    if (espacio_memoria == NULL) {
-        log_error(logger," No se pudo hacer el malloc de la memoria interna");
-        exit(EXIT_FAILURE);
-    }
-    // por las dudas seteo todo en 0
-    memset(espacio_memoria, 0, tam_memoria_total);
-
-    CANT_MARCOS = tam_memoria_total / tam_pagina;
-    
-    //aca inicializo la tabla de marcos con frames vacios 
-
-    tabla_de_marcos = list_create();
-
-    for (int i = 0; i < CANT_MARCOS; i++) {
-        t_marco* marco = malloc(sizeof(t_marco));
-        
-        marco->id_marco = i;
-        marco->esta_libre = true;       
-        marco->bit_uso = false;
-        marco->bit_modificado = false;
-        
-        // Como no esta ocupada tampoco tiene "dueño" , el dueño es el tag:file que le corresponde
-        marco->path_file_tag = NULL; 
-        marco->num_pagina = -1;
-
-        list_add(tabla_de_marcos, marco);
-    }
-
-    //aca inicializa la tabla de paginas, que arranca vacia
-    lista_tablas_paginas = list_create();
-
-    // debug
-    log_debug(logger, "entre a memoria.c");
-    log_debug(logger,"Total RAM: %d bytes\n", tam_memoria_total);
-    log_debug(logger,"Tam Página: %d bytes\n", tam_pagina);
-    log_debug(logger,"Marcos Totales: %d\n", CANT_MARCOS);
-}
-
-
-
+// --------------criterios de busqueda de cosas --------------------
 //estas funciones son los criterios q usa list_find , PRIVADAS DEL ARCHIVOO
-
+// Condición para list_remove_by_condition
+bool _es_la_entrada_a_borrar(void* elemento) {
+    t_entrada_pagina* entrada = (t_entrada_pagina*)elemento;
+    return entrada->nro_pagina == aux_pag_a_borrar;
+}
 // compara una tabla con la variable auxiliar
 bool _es_la_tabla_del_archivo(void* elemento) {
     t_tabla_paginas* tabla = (t_tabla_paginas*)elemento;
-    // ¡Acá está el truco! Leemos la variable global static
     return strcmp(tabla->path_file, aux_path_buscado) == 0;
 }
 
@@ -72,6 +33,40 @@ bool _es_pagina_buscada(void* elemento) {
     return entrada->nro_pagina == aux_nro_pagina_buscado;
 }
 
+//si el frame esta libre o no
+bool _esta_libre(void* elemento) {
+        t_marco* marco = (t_marco*)elemento;
+        return marco->esta_libre;
+    }
+// --------- funciones q "van adentro" de las ppales,
+
+t_marco* buscar_marco_libre() {
+    
+    // Si encuentra devuelve el puntero, si no devuelve NULL
+    return (t_marco*) list_find(tabla_de_marcos, _esta_libre);
+}
+
+// Helper: Placeholder para el algoritmo (LRU/CLOCK)
+t_marco* ejecutar_algoritmo_reemplazo() {
+    // TODO: Implementar lógica real de LRU o CLOCK-M 
+    log_warning(logger, "ALGORITMO REEMPLAZO: Aún no implementado. Devolviendo marco 0 a la fuerza.");
+    return (t_marco*) list_get(tabla_de_marcos, 0); 
+}
+
+// Helper: Simula enviar datos sucios al Storage (Flush)
+void enviar_escritura_a_storage(char* path, int nro_pagina, void* contenido) {
+    // TODO: Implementar protocolo real (WRITE)
+    log_info(logger, "FLUSH: Guardando en Storage: %s - Pag %d", path, nro_pagina);
+}
+
+void* solicitar_valor_a_storage(char* path, int nro_pagina, int conexion_storage) {
+    // TODO: Implementar protocolo real (recv/send)
+    log_info(logger, "RED: Solicitando al Storage (Sock %d): %s - Pag %d", conexion_storage, path, nro_pagina);
+    
+    void* contenido = malloc(TAM_PAGINA);
+    memset(contenido, 0, TAM_PAGINA); // Devolvemos página limpia por ahora
+    return contenido; 
+}
 t_tabla_paginas* obtener_tabla_de_paginas(char* path_archivo) {
     
     aux_path_buscado = path_archivo;
@@ -98,8 +93,121 @@ t_entrada_pagina* buscar_pagina_en_tabla(t_tabla_paginas* tabla, int nro_pagina)
     return (t_entrada_pagina*) list_find(tabla->paginas, _es_pagina_buscada);
 }
 
+
+//cuando pasa el PF
+void cargar_pagina_en_memoria(char* path, int nro_pagina, int conexion_storage) {
+    
+    // 1. Buscamos un marco para usar
+    t_marco* marco_destino = buscar_marco_libre();
+
+    if (marco_destino == NULL) {
+        // --- MEMORIA LLENA: EJECUTAR REEMPLAZO ---
+        // Si no hay libres, el algoritmo nos dice a quién matar
+        marco_destino = ejecutar_algoritmo_reemplazo();
+        
+        // A. FLUSH: Si la víctima estaba sucia, guardamos en disco
+        if (marco_destino->bit_modificado) {
+            void* datos_sucios = (char*)espacio_memoria + (marco_destino->id_marco * TAM_PAGINA);
+            enviar_escritura_a_storage(marco_destino->path_file_tag, marco_destino->num_pagina, datos_sucios);
+            log_info(logger, "REEMPLAZO: Flush realizado de %s Pag %d", marco_destino->path_file_tag, marco_destino->num_pagina);
+        }
+
+        // B. DESVINCULACIÓN (Lo que faltaba)
+        // Tenemos que borrar la entrada en la tabla de páginas del proceso desalojado
+        if (marco_destino->path_file_tag != NULL) {
+            
+            // Buscamos la tabla del "ex-dueño"
+            t_tabla_paginas* tabla_vieja = obtener_tabla_de_paginas(marco_destino->path_file_tag);
+            
+            // Seteamos la variable auxiliar para que el 'remove' sepa qué borrar
+            aux_pag_a_borrar = marco_destino->num_pagina;
+
+            // Borramos la entrada de la lista lógica
+            list_remove_and_destroy_by_condition(tabla_vieja->paginas, _es_la_entrada_a_borrar, free);
+            
+            log_info(logger, "REEMPLAZO: Desvinculado Marco %d de %s - Pag %d", 
+                     marco_destino->id_marco, marco_destino->path_file_tag, marco_destino->num_pagina);
+            
+            // Liberamos el string del nombre viejo en el marco físico
+            free(marco_destino->path_file_tag);
+            marco_destino->path_file_tag = NULL;
+        }
+    }
+
+    // --- A PARTIR DE ACÁ EL MARCO ES "NUESTRO" ---
+
+    // 2. Traer contenido nuevo del Storage
+    void* contenido = solicitar_valor_a_storage(path, nro_pagina, conexion_storage);
+
+    // 3. Escribir en RAM (User Space)
+    void* destino = (char*)espacio_memoria + (marco_destino->id_marco * TAM_PAGINA);
+    memcpy(destino, contenido, TAM_PAGINA);
+    free(contenido); // Liberamos el buffer temporal de red
+
+    // 4. Actualizar Marco Físico (Tabla Global)
+    marco_destino->esta_libre = false;
+    marco_destino->path_file_tag = strdup(path); // Nuevo dueño
+    marco_destino->num_pagina = nro_pagina;
+    marco_destino->bit_uso = true;
+    marco_destino->bit_modificado = false; // Recién traída = limpia
+
+    // 5. Actualizar Tabla Lógica (Del nuevo dueño)
+    t_tabla_paginas* tabla = obtener_tabla_de_paginas(path);
+    t_entrada_pagina* entrada = malloc(sizeof(t_entrada_pagina));
+    entrada->nro_pagina = nro_pagina;
+    entrada->marco_asignado = marco_destino->id_marco;
+    
+    list_add(tabla->paginas, entrada);
+
+    log_info(logger, "CARGA: Cargada %s Pag %d en Marco %d", path, nro_pagina, marco_destino->id_marco);
+}
+
+
+//funciones llamadas desde afuera - API
+void inicializar_memoria_worker(int tam_memoria_total, int tam_pagina) {
+    TAM_PAGINA = tam_pagina;
+
+    // malloc de la memoria interna
+    espacio_memoria = malloc(tam_memoria_total);
+    if (espacio_memoria == NULL) {
+        log_error(logger," No se pudo hacer el malloc de la memoria interna");
+        exit(EXIT_FAILURE);
+    }
+    // por las dudas seteo todo en 0
+    memset(espacio_memoria, 0, tam_memoria_total);
+
+    CANT_MARCOS = tam_memoria_total / tam_pagina;
+    
+    //aca inicializo la tabla de marcos con frames vacios 
+    tabla_de_marcos = list_create();
+    for (int i = 0; i < CANT_MARCOS; i++) {
+        t_marco* marco = malloc(sizeof(t_marco));
+        
+        marco->id_marco = i;
+        marco->esta_libre = true;       
+        marco->bit_uso = false;
+        marco->bit_modificado = false;
+        
+        // Como no esta ocupada tampoco tiene "dueño" , el dueño es el tag:file que le corresponde
+        marco->path_file_tag = NULL; 
+        marco->num_pagina = -1;
+
+        list_add(tabla_de_marcos, marco);
+    }
+
+    //aca inicializa la tabla de paginas, que arranca vacia
+    lista_tablas_paginas = list_create();
+
+    // debug
+    log_debug(logger, "entre a memoria.c");
+    log_debug(logger,"Total RAM: %d bytes\n", tam_memoria_total);
+    log_debug(logger,"Tam Página: %d bytes\n", tam_pagina);
+    log_debug(logger,"Marcos Totales: %d\n", CANT_MARCOS);
+}
+
+
 //funciones sobre frames de la "ram" - leer y escribir
-void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int tamanio_datos){
+void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int tamanio_datos, int conexion_storage){
     t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
     t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
     if (pagina_buscada == NULL){
@@ -122,7 +230,7 @@ void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int t
 
 }
 
-void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer) {
+void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer, int conexion_storage) {
     
     usleep(retardo_memoria * 1000); 
 
@@ -131,8 +239,14 @@ void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer) {
 
     if (pagina_buscada == NULL) {
         log_debug(logger, "Page Fault (Lectura): %s - Pag %d", path, num_pag);
-        // TODO: cargar_pagina_en_memoria(...)
-        // pagina_buscada = buscar_pagina_en_tabla(...)
+        
+        
+        // 1. Cargar desde Storage
+        cargar_pagina_en_memoria(path, num_pag, conexion_storage);
+        
+        // 2. Reintentar búsqueda
+        pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
+        
         
         // Si sigue siendo NULL después de cargar, es un error grave
         if (pagina_buscada == NULL) return NULL;
@@ -153,6 +267,8 @@ void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer) {
     
     return buffer_leido;
 }
+
+
 
 //clean up
 
@@ -178,3 +294,124 @@ void finalizar_memoria(void) {
     log_debug(logger,"finaliza memoria correctamente");
 }
 
+
+//test de cosas locas :p
+void test_escritura_memoria() {
+    printf("\n--- TEST DE ESCRITURA (Simulando HIT) ---\n");
+
+    char* archivo = "archivo_prueba.txt:TAG";
+    int pagina = 0;
+    char* texto_a_escribir = "HOLA MEMORIA";
+
+    // 1. PREPARACIÓN MANUAL (La trampa)
+    // Buscamos/Creamos la tabla del archivo
+    t_tabla_paginas* tabla = obtener_tabla_de_paginas(archivo);
+    
+    // Asignamos manualmente el Marco 0 a la Página 0 de este archivo
+    // (Esto es lo que haría cargar_pagina más adelante)
+    t_entrada_pagina* entrada = malloc(sizeof(t_entrada_pagina));
+    entrada->nro_pagina = pagina;
+    entrada->marco_asignado = 0; // Usamos el marco 0 físico
+    list_add(tabla->paginas, entrada);
+
+    // Marcamos el marco físico 0 como ocupado en la tabla global
+    t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, 0);
+    marco_fisico->esta_libre = false;
+    marco_fisico->path_file_tag = strdup(archivo);
+    marco_fisico->num_pagina = pagina;
+
+    printf("✅ Setup: Página 0 asignada manualmente al Marco 0.\n");
+
+
+    // 2. PROBAR ESCRITURA
+    printf(">> Intentando escribir '%s' en Memoria...\n", texto_a_escribir);
+    
+    // Llamamos a tu función real
+    escribir_en_memoria(archivo, pagina, 0, texto_a_escribir, strlen(texto_a_escribir) + 1,-1);
+
+
+    // 3. VERIFICACIÓN
+    // Vamos al puntero real de memoria a ver si están los bytes
+    char* contenido_ram = (char*)espacio_memoria; // Offset 0 porque es Marco 0
+    
+    if (strcmp(contenido_ram, texto_a_escribir) == 0) {
+        printf("✅ ÉXITO: El contenido en RAM es: '%s'\n", contenido_ram);
+    } else {
+        printf("❌ FALLO: Leí '%s' pero esperaba '%s'\n", contenido_ram, texto_a_escribir);
+    }
+
+    // Verificar Bits
+    if (marco_fisico->bit_uso && marco_fisico->bit_modificado) {
+        printf("✅ ÉXITO: Bits de Uso y Modificado se encendieron.\n");
+    } else {
+        printf("❌ FALLO: Los bits no se actualizaron correctamente.\n");
+    }
+
+    printf("--- FIN TEST ESCRITURA ---\n");
+}
+
+void test_lectura_memoria() {
+    printf("\n--- TEST DE LECTURA (Simulando HIT) ---\n");
+
+    char* archivo = "archivo_lectura.txt:TAG";
+    int pagina = 0;
+    char* texto_esperado = "DATOS LEIDOS OK";
+    int tam_lectura = strlen(texto_esperado) + 1;
+
+    // 1. SETUP: Preparar el escenario manualmente
+    // A. Crear tabla y entrada
+    t_tabla_paginas* tabla = obtener_tabla_de_paginas(archivo);
+    
+    t_entrada_pagina* entrada = malloc(sizeof(t_entrada_pagina));
+    entrada->nro_pagina = pagina;
+    entrada->marco_asignado = 1; // Usamos el Marco 1 esta vez
+    list_add(tabla->paginas, entrada);
+
+    // B. Ocupar el marco físico 1
+    t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, 1);
+    marco_fisico->esta_libre = false;
+    marco_fisico->path_file_tag = strdup(archivo);
+    marco_fisico->num_pagina = pagina;
+    
+    // Resetear bits para probar que la lectura los prenda
+    marco_fisico->bit_uso = false;
+    marco_fisico->bit_modificado = false; 
+
+    // C. "Inyectar" datos en la RAM (Trampa)
+    // Escribimos directo en el malloc sin usar tu función escribir
+    void* dir_fisica_marco_1 = (char*)espacio_memoria + (1 * TAM_PAGINA);
+    memcpy(dir_fisica_marco_1, texto_esperado, tam_lectura);
+    
+    printf("✅ Setup: Datos '%s' inyectados manualmente en Marco 1.\n", texto_esperado);
+
+
+    // 2. EJECUTAR LECTURA
+    printf(">> Llamando a leer_de_memoria...\n");
+    char* resultado = (char*) leer_de_memoria(archivo, pagina, 0, tam_lectura,-1);
+
+
+    // 3. VERIFICACIÓN
+    // A. Validar contenido
+    if (resultado != NULL && strcmp(resultado, texto_esperado) == 0) {
+        printf("✅ ÉXITO: El contenido leído es correcto: '%s'\n", resultado);
+    } else {
+        printf("❌ FALLO: Leí '%s' pero esperaba '%s'\n", resultado ? resultado : "NULL", texto_esperado);
+    }
+
+    // B. Validar Bits (Lectura prende USO, pero NO Modificado)
+    if (marco_fisico->bit_uso == true) {
+        printf("✅ ÉXITO: Bit de Uso se encendió.\n");
+    } else {
+        printf("❌ FALLO: Bit de Uso no se actualizó.\n");
+    }
+
+    if (marco_fisico->bit_modificado == false) {
+        printf("✅ ÉXITO: Bit Modificado se mantuvo en false (correcto para lectura).\n");
+    } else {
+        printf("❌ FALLO: La lectura encendió el bit Modificado por error.\n");
+    }
+
+    // Limpieza del test
+    if (resultado) free(resultado);
+    printf("--- FIN TEST LECTURA ---\n");
+}
