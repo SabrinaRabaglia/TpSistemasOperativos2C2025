@@ -172,3 +172,4 @@ int cod_op = recibir_operacion(conexion_storage);
     } else {
         log_error(logger, "Operación desconocida recibida: %d", cod_op);
     }
+*/

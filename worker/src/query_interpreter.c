@@ -228,6 +228,7 @@ void activar_QI(int conexion_master, int conexion_storage) {
     while (worker_activo) {
         int cod_op = recibir_operacion(conexion_master);
         switch (cod_op) {
+            /*
             case EXECUTE_QUERY: {
                 int size;
                 void* buffer = recibir_buffer(&size, conexion_master);
@@ -241,20 +242,54 @@ void activar_QI(int conexion_master, int conexion_storage) {
                 free(buffer);
                 break;
             }
-            case -1:
-                log_error(logger, "Se desconecto el MASTER");
-                worker_activo = false;
-                break;
-            default:
-                log_warning(logger, "Operacion desconocida de Master. Codigo: %d", cod_op);
-                break;
+            */
+                case EXECUTE_QUERY: {
+            int size;
+            void* buffer = recibir_buffer(&size, conexion_master);
+            
+            int desplazamiento = 0;
+
+            // 1. Leer el tamaño del string (path)
+            int size_path;
+            memcpy(&size_path, buffer + desplazamiento, sizeof(int));
+            desplazamiento += sizeof(int);
+
+            // 2. Leer el string (path)
+            char* query_path = malloc(size_path);
+            memcpy(query_path, buffer + desplazamiento, size_path);
+            desplazamiento += size_path;
+
+            // 3. Leer el tamaño del PC (El protocolo manda el tamaño del int también)
+            int size_pc;
+            memcpy(&size_pc, buffer + desplazamiento, sizeof(int));
+            desplazamiento += sizeof(int);
+
+            // 4. Leer el valor del PC
+            int pc;
+            memcpy(&pc, buffer + desplazamiento, sizeof(int));
+            desplazamiento += sizeof(int);
+
+            log_info(logger, "Recibida solicitud para ejecutar query: %s en PC: %d", query_path, pc);
+            procesar_query(query_path, pc, conexion_master, conexion_storage);
+            
+            free(query_path); // Importante: liberar la copia que hicimos
+            free(buffer);
+            break;
+        }
+                case -1:
+                    log_error(logger, "Se desconecto el MASTER");
+                    worker_activo = false;
+                    break;
+                default:
+                    log_warning(logger, "Operacion desconocida de Master. Codigo: %d", cod_op);
+                    break;
         }
     }
 }
 
 void procesar_query(char* query_path, int pc, int conexion_master, int conexion_storage) {
     char full_path[256];
-    snprintf(full_path, sizeof(full_path), "%s/%s", path_queries, query_path);
+    snprintf(full_path, sizeof(full_path), "../query_control%s", query_path);
 
     FILE* query_file = fopen(full_path, "r");
     if (query_file == NULL) {

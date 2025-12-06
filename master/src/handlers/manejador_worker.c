@@ -134,7 +134,7 @@ void planificador_intentar_despachar(void)
 
     // Envío OK: la query queda en EXEC (ya movida) y el worker queda ocupado.
     // Cuando el Worker envíe QUERY_OK, volveremos a despacharla con el PC incrementado
-}
+}/* original
 
 void manejar_worker(int socket_worker)
 {
@@ -251,6 +251,63 @@ void manejar_worker(int socket_worker)
                 break;
             }
             
+            default:
+                log_warning(logger, "Operación desconocida del Worker %d: %d", socket_worker, cod_op);
+                break;
+        }
+    }
+}
+*/
+
+void manejar_worker(int socket_worker)
+{
+    registrar_worker(socket_worker);
+
+    // --- FIX: CONSUMIR HANDSHAKE INICIAL ---
+    // El Worker manda su ID apenas se conecta. Tenemos que sacarlo del buffer
+    // antes de empezar a esperar respuestas de queries.
+    int cod_op_handshake = recibir_operacion(socket_worker);
+    
+    if (cod_op_handshake > 0) {
+        int size;
+        // Recibimos el buffer con el ID (lo descartamos o lo guardamos si quisieramos)
+        void* buffer = recibir_buffer(&size, socket_worker);
+        free(buffer); 
+        log_info(logger, "## Handshake inicial con Worker completado (socket=%d)", socket_worker);
+    } else {
+        log_error(logger, "## Error al recibir handshake del Worker. Desconectando.");
+        remover_worker(socket_worker);
+        return;
+    }
+    // ----------------------------------------
+
+    // Tras registrar y limpiar el handshake, intentamos despachar
+    planificador_intentar_despachar();
+
+    // Escuchamos las respuestas del worker
+    while (1)
+    {
+        int cod_op = recibir_operacion(socket_worker);
+        
+        if (cod_op <= 0) {
+            // Worker desconectado
+            remover_worker(socket_worker);
+            // IMPORTANTE: Si se va, hay que ver si hay otro libre para la query pendiente
+            planificador_intentar_despachar(); 
+            break;
+        }
+
+        switch (cod_op) {
+            // ... (el resto de tu switch queda igual) ...
+            case QUERY_OK: 
+                // ...
+                break;
+            case QUERY_FINISHED:
+                // ...
+                break;
+            case READ_RESULT:
+                // ...
+                break;
             default:
                 log_warning(logger, "Operación desconocida del Worker %d: %d", socket_worker, cod_op);
                 break;
