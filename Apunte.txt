@@ -1,0 +1,257 @@
+PRUEBAS
+SCRIPTS
+
+run_fifo_test.sh, 
+se encargará de configurar el entorno, 
+ejecutar los módulos y las queries que especificaste, 
+y finalmente limpiar todo al terminar.
+
+Algoritmo: Se modifica la configuración del master para que utilice ALGORITMO_PLANIFICACION=FIFO.
+Queries: Se actualizan las llamadas a run_query_fg para ejecutar los scripts FIFO_1, FIFO_2, FIFO_3 y FIFO_4 con sus respectivas prioridades
+Mensajes: Los mensajes en la consola se han ajustado para reflejar que se está ejecutando una prueba de FIFO.
+
+obs: reutilizable y robusta.
+
+ejecucion: 
+    chmod +x /home/utnso/tp-2025-2c-Los-terceros/scripts/run_fifo_test.sh
+    /home/utnso/tp-2025-2c-Los-terceros/scripts/run_fifo_test.sh
+
+
+
+ERRORES
+
+BLOCK_SIZE.
+
+Este conflicto ocurre porque:
+
+En utils/src/utils/protocol.h, BLOCK_SIZE está definido como parte de un enum, probablemente para identificar un tipo de mensaje en el protocolo de comunicación.
+En storage/src/inicializar_estructuras.h, BLOCK_SIZE está declarado como una variable extern int, que seguramente se usa para almacenar el tamaño de bloque del sistema de archivos del Storage.
+Cuando un archivo como crear_conexion.c incluye ambas cabeceras, el compilador no sabe a cuál BLOCK_SIZE te refieres, y por eso falla.
+
+Solución
+La mejor manera de resolver esto es renombrar la variable BLOCK_SIZE dentro del módulo storage para que sea más específica y no colisione con la del protocolo. Un buen nombre sería STORAGE_BLOCK_SIZE o g_block_size.
+
+Aunque no tengo el contenido de los archivos de código fuente (.c y .h) del módulo storage para modificarlos directamente, te puedo guiar exactamente sobre qué cambiar. Deberás buscar y reemplazar todas las apariciones de la variable BLOCK_SIZE por STORAGE_BLOCK_SIZE dentro de los archivos del directorio storage/src.
+
+En protocol.h, BLOCK_SIZE es un código de operación, 
+un número para identificar un tipo de mensaje (probablemente "dame el tamaño del bloque").
+En storage, BLOCK_SIZE era una variable para almacenar el tamaño en bytes de un bloque.
+
+*recibir_mensaje *
+está declarada para devolver void (nada), 
+pero en el código del master estás intentando asignar su resultado a una variable char*.
+
+Esto sucede porque la función recibir_mensaje actual solo imprime el mensaje que recibe y lo libera, 
+pero no lo devuelve para que otras partes del programa puedan usarlo.
+
+La Solución
+Para corregirlo, vamos a crear una nueva función en las utils llamada recibir_mensaje_char que 
+sí devolverá el mensaje como una cadena de texto (char*). 
+Luego, actualizaremos el master para que use esta nueva función.
+
+1. Añadir la nueva función a utils
+Primero, declaramos la nueva función en la cabecera.
+ la implementamos en el archivo .c.
+2. Actualizar el manejador_worker.c del master
+Finalmente, reemplazamos las llamadas a recibir_mensaje por nuestra nueva función recibir_mensaje_char.
+FUNCIONALIDADES
+
+* protocol.h*
+¿Qué función cumple?
+Imagina que los módulos (Master, Worker, Storage) 
+son personas que necesitan hablar entre sí por teléfono, 
+pero cada uno habla un idioma diferente. 
+Este archivo, protocol.h, actúa como un diccionario o traductor universal que todos entienden.
+
+Define un conjunto de "códigos de operación" (op_code) 
+que representan cada una de las posibles acciones o mensajes que un módulo puede enviar a otro.
+
+En la práctica, funciona así:
+
+El Master quiere que un Worker ejecute una tarea.
+El Master empaqueta los datos necesarios y, al principio del paquete, incluye el código EXECUTE_QUERY.
+El Worker recibe el paquete, lee el primer número y ve que es el código para EXECUTE_QUERY.
+Gracias a este código, el Worker sabe exactamente qué hacer a continuación: 
+debe esperar los datos de una query y procesarlos.
+Sin este archivo, cuando un módulo recibiera un mensaje, 
+no tendría forma de saber qué significa o qué se supone que debe hacer con los datos que le llegaron. 
+Sería como recibir una carta en un idioma desconocido sin un diccionario.
+
+
+*Worker notifique al Master cuando una query finaliza.*
+
+el Master debe escuchar un nuevo tipo de mensaje (QUERY_FINISHED) que enviará el Worker. 
+Al recibirlo, el Master liberará al Worker, notificará al Query Control correspondiente y, finalmente, 
+intentará planificar una nueva query si hay alguna en espera.
+
+    1. Añadir funciones para manejar la finalización de una query
+        Primero, crearemos las funciones que se encargarán de encontrar la query finalizada, 
+        liberar al worker y notificar al Query Control.
+    2. Implementar la lógica de finalización y actualizar el manejador del Worker
+        Ahora, implementamos la función finalizar_query_y_liberar_worker 
+        y la integramos en el bucle principal de manejar_worker para que procese el op_code QUERY_FINISHED.
+
+manejador_worker.h: Se añade el prototipo de la nueva función finalizar_query_y_liberar_worker.
+manejador_worker.c:
+Se implementa finalizar_query_y_liberar_worker, que se encarga de:
+Buscar y remover la query de la lista LISTA_EXEC.
+Enviar un mensaje QUERY_FINISHED al Query Control original.
+Encontrar al Worker que envió la notificación y marcarlo como desocupado (ocupado = 0).
+Llamar a planificador_intentar_despachar() para ver si se puede asignar una nueva tarea al Worker recién liberado.
+En manejar_worker, el bucle while(1) ahora usa un switch para manejar las operaciones recibidas. 
+Se ha añadido el caso para QUERY_FINISHED, que lee el ID de la query finalizada y llama a la nueva función.
+Importante: 
+Al igual que en el paso anterior, estos cambios asumen que el módulo worker ha sido modificado para que, 
+al terminar de procesar una query, envíe el op_code QUERY_FINISHED seguido de un mensaje con el query_id.
+
+* el Master reasigne una query si un Worker se desconecta en medio de una ejecución.*
+el Master, al detectar la desconexión de un Worker, verifique si este tenía una query asignada. 
+Si es así, debe tomar esa query, devolverla a la cola READY 
+y registrar el evento para que pueda ser reasignada a otro Worker.
+    1. Modificar la estructura t_worker
+        Primero, añadiremos un campo a la estructura t_worker para saber qué query_id está ejecutando 
+        en un momento dado.
+    2. Actualizar la lógica del planificador y del manejador del Worker
+        Ahora, modificaremos el código para que guarde el query_id cuando se asigna una tarea y, 
+        lo más importante, para que la reencole si el Worker se desconecta.
+manejador_worker.h: 
+Se añade el campo query_id_en_ejecucion a t_worker. 
+Lo inicializamos en -1 para indicar que el worker está libre.
+
+manejador_worker.c:
+    registrar_worker: 
+        Al registrar un nuevo worker, se inicializa query_id_en_ejecucion en -1.
+    planificador_intentar_despachar: 
+        Cuando se asigna una query a un worker, se guarda el query_id en w->query_id_en_ejecucion.
+    finalizar_query_y_liberar_worker: 
+        Cuando una query termina correctamente, se resetea query_id_en_ejecucion a -1.
+    remover_worker (Lógica clave):
+        Al detectar una desconexión, se revisa si el worker estaba ocupado.
+        Si lo estaba, se recupera el query_id_en_ejecucion.
+        Se llama a la nueva función reencolar_query_por_desconexion.
+    reencolar_query_por_desconexion (Nueva función):
+        Busca la query por su ID en la lista LISTA_EXEC.
+        La remueve de EXEC y la vuelve a insertar al principio de la cola COLA_READY 
+        para que sea la próxima en ser atendida.
+        Actualiza el estado de la query a QUERY_READY.
+
+LOGS
+
+MASTER
+
+-Conexion de Query Control
+    Implementar la lógica para obtener la cantidad de Workers conectados (el "Nivel de multiprocesamiento").
+        Exponer la cantidad de Workers
+        Primero, haremos que la cantidad de workers sea accesible para otros módulos.
+    Modificar el log_info en el manejador de Query Control para que coincida exactamente con el formato que pediste.
+        Actualizar el Log en manejador_query_control
+        Ahora, usamos la nueva función para obtener la cantidad de workers y ajustamos el mensaje de log.
+    OBS: 
+    manejador_worker.h y .c: 
+    Se agregó la función obtener_cantidad_workers() que cuenta de forma segura (usando el mutex) 
+    uántos workers están en la lista WORKERS y la expone en la cabecera.
+    manejador_query_control.c:
+    Se eliminó la función obtener_nivel_multiprocesamiento_actual que siempre devolvía 0.
+    Se incluyó manejador_worker.h.
+    Se actualizó la llamada para usar obtener_cantidad_workers().
+    Se ajustó el texto del log_info para que coincida con tu solicitud.
+    Con estas modificaciones, cada vez que un Query Control envíe una nueva query, 
+    el log del master mostrará la cantidad real de workers conectados en ese momento.
+-Conexion de Wroker
+    el Worker le envíe su ID al Master justo después de conectarse. Esto se conoce como "handshake".
+
+    Modificar la estructura t_worker
+    Primero, añadimos el campo worker_id a la estructura que representa al worker en el master.
+     Actualizar la lógica de conexión del Worker
+    Ahora, modificamos el manejador del master para que, al recibir una conexión de un worker, 
+    espere recibir el ID de este y luego lo registre con el nuevo log.
+
+    manejador_worker.h: Se añade worker_id a la estructura t_worker.
+    manejador_worker.c:
+    La función registrar_worker ahora acepta el worker_id y muestra el nuevo log que solicitaste, usando obtener_cantidad_workers() para obtener el total.
+    La función manejar_worker se actualiza para realizar un "handshake":
+    Espera recibir un mensaje del worker con su ID.
+    Si lo recibe, llama a registrar_worker con el ID.
+    Si falla, cierra la conexión.
+    Se mejora el bucle de escucha para usar recibir_operacion, que es más robusto que recv directamente.
+-Se desconecta un Query Control
+    cuando un Query Control se desconecta es muy importante para entender qué pasa con las queries 
+    que estaban en curso o en espera.
+    Para lograrlo, necesitamos modificar la función remover_query_control_y_cancelar en el master para que, 
+    antes de eliminar la conexión, recorra todas las queries asociadas, 
+    las cancele y registre el log que solicitaste por cada una.
+        manejador_query_control.c: 
+            Se ha modificado la función remover_query_control_y_cancelar.
+        Obtención del Nivel de Multiprocesamiento: 
+            Se llama a obtener_cantidad_workers() para tener este dato disponible para el log.
+        Iteración y Cancelación:
+            Se crea una función interna _cancelar_query que se ejecutará para cada query asociada a la conexión 
+            que se está cerrando.
+            Dentro de esta función, se genera el log que pediste, utilizando los datos de la query (query_id, prioridad) y la cantidad de workers.
+            Se elimina la query de la lista COLA_READY o LISTA_EXEC según su estado.
+            Finalmente, se libera la memoria ocupada por la estructura de la query.
+        Limpieza: 
+            Se utiliza list_destroy_and_destroy_elements para recorrer la lista de queries, 
+            aplicar la función de cancelación a cada una y luego destruir la lista.
+-Se desconecta un Worker
+     un Worker se desconecta mientras estaba ejecutando una query.
+    Se modifica la función remover_worker en el master para que detecte esta situación 
+    y muestre el log exacto que solicitaste, incluyendo la cantidad de workers restantes.
+        master/src/handlers/manejador_worker.c:
+            Dentro de la función remover_worker, he reestructurado la lógica de los logs.
+            Ahora, después de remover al worker de la lista, se obtiene la cantidad de workers restantes.
+            Si el worker desconectado tenía una query asignada (query_id_a_reencolar != -1), se imprime el nuevo log que solicitaste.
+            Si el worker estaba libre, se imprime un log informativo indicando su estado y la cantidad de workers que quedan.
+-Se envia la Query 
+    modificar la línea donde se registra la asignación de una query a un worker.
+    cambio en el archivo manejador_worker.c 
+    master/src/handlers/manejador_worker.c: 
+        Dentro de la función planificador_intentar_despachar, 
+        se reemplaza el log_info existente por el nuevo formato que pediste. 
+        Ahora utilizará el worker_id en lugar del socket_worker y mostrará la prioridad entre paréntesis.
+-Se desaloja la Query
+    modificar la lógica que maneja la desconexión de un Worker para que, además de reencolar la query, 
+    obtenga sus datos (como la prioridad) y genere el log 
+    Cambios en manejador_worker.c
+        En la función remover_worker, cuando un worker se desconecta, busque la query que estaba ejecutando, 
+        registre el nuevo log de desalojo y luego la devuelva a la cola de READY.
+    Resumen de los cambios:
+    master/src/handlers/manejador_worker.c:
+        Dentro de remover_worker, si se detecta que el worker tenía una query (query_id_a_reencolar != -1), ahora se busca esa query en la lista LISTA_EXEC.
+        Una vez encontrada, se utiliza su query_id y prioridad para generar el nuevo log de desalojo con el motivo DESCONEXION.
+        Después de registrar el log, se llama a reencolar_query_por_desconexion como antes para que la query no se pierda y vuelva a la cola READY.
+-Se desaloja la Query
+    se puede implementar modificando la lógica de desconexión del Worker.
+    Log de Desalojo: Implementado en manejador_worker.c. 
+    Se activa cuando un Worker se desconecta mientras ejecutaba una query.
+    ***El motivo PRIORIDAD (para desalojo por planificación) aún no está implementado, 
+        ya que requiere una lógica de planificación más avanzada como AGING con desalojo.***
+-Cambio de prioridad (WARNING: Aging no es un algoritmo)
+    implica implementar la lógica del algoritmo de planificación AGING, 
+    ya que es el mecanismo que modifica la prioridad de las queries mientras esperan.
+    1. Implementación del Log de Desalojo
+        la función remover_worker, cuando un worker se desconecta, 
+        se registre el desalojo de la query que estaba ejecutando con el motivo "DESCONEXION".
+    2. Implementación del Algoritmo AGING y su Log
+        Para el segundo log, he implementado la funcionalidad completa del planificador AGING. 
+        Esto incluye un nuevo hilo que se ejecuta periódicamente para "envejecer" las queries en la cola READY,
+         ajustando su prioridad y registrando el cambio.
+            a. Añadir el hilo de AGING al core del Master
+            b. Implementar la lógica del AGING
+                la lógica para el hilo de AGING y he integrado en el main loop del master.
+        Se ha creado un nuevo hilo (hilo_planificador_aging) que se ejecuta en segundo plano.
+        Este hilo "envejece" las queries en la cola READY cada tiempo_aging milisegundos, 
+        disminuyendo su valor de prioridad.
+        Cada vez que la prioridad de una query cambia,
+        ***El código actual no contiene la lógica del algoritmo AGING, 
+        que es el responsable de modificar las prioridades de las queries que están en espera. 
+        Por lo tanto, este log no se genera.***
+        master/src/core/master.c:
+Se añade la implementación de hilo_planificador_aging. Este hilo se ejecuta en un bucle, espera el tiempo_aging configurado, y luego recorre la COLA_READY.
+Para cada query en la cola, reduce su valor de prioridad (aumentando su importancia) y genera el log de "Cambio de prioridad" que solicitaste.
+En ejecutar_master, se verifica si el algoritmo de planificación es "AGING". Si lo es, se crea y lanza el nuevo hilo.
+-Finalizacion de Query en Worker
+     prototipo de una nueva función de utilidad para poder buscar una query por su ID.
+     Nuevo archivo master/src/state/estado_master.c
+    He creado este archivo para implementar la nueva función obtener_query_por_id.
+-Envio de lectura de Query a Query Control

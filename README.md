@@ -25,14 +25,40 @@ El ejecutable resultante de la compilación se guardará en la carpeta `bin` del
 módulo. Ejemplo:
 
 ```sh
-cd master
-make clean
+cd kernel
 make
 ./bin/master master.config
+
+cd storage
+make clean
+make
+./bin/storage storage.config
+
+cd worker
+make clean
+make
+./bin/worker <config> <id worker>
+ej: ./bin/worker worker.config 1
+
+cd query_control
+make clean
+make
+./bin/query_control [archivo_config] [archivo_query] [prioridad]
+ej: ./bin/query_control query_control.config FIFO_1 1
 
 chmod +x nombre_del_script.sh   # Dar permiso
 ./nombre_del_script.sh          # Ejecutar (El ./ es importante)
 ```
+Scripts
+
+Clear
+cd scripts
+chmod +x clear_logs.sh
+./clear_logs.sh
+
+Aging
+chmod +x scripts/run_aging_test.sh
+./scripts/run_aging_test.sh
 
 ## Importar desde Visual Studio Code
 
