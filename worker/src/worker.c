@@ -36,7 +36,12 @@ int main(int argc, char* argv[]) {
         tam_bloque = *respuesta;
         free(respuesta);
     } else {
+        log_debug(logger, "si entra aca es pq de storage recibe algo que no es MENSAJE la puta que lo pariooooooo ");
         log_error(logger, "Operación desconocida recibida: %d", cod_op);
+        //como hay un error en el handshake, termino el programa.
+        config_destroy(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
     }
 
 //test ¿ 

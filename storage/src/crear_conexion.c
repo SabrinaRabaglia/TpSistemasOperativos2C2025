@@ -90,11 +90,23 @@ void* atender_worker(void* arg) {
         case OP_STORAGE_HANDSHAKE: {
             int size = 0;
             void* buffer = recibir_buffer(&size, cliente_fd);
-            free(buffer);
+            free(buffer); // Limpiamos lo que mandó el Worker
 
-            enviar_mensajeInt(BLOCK_SIZE, cliente_fd);
+            // --- AJUSTE: Usar variable local ---
+            int tam_bloque_local = BLOCK_SIZE; // Copia local
+            
+            t_paquete* paquete = crear_paquete();
+            paquete->codigo_operacion = 1; // MENSAJE
+            
+            // Pasamos la dirección de la local
+            agregar_a_paquete(paquete, &tam_bloque_local, sizeof(int));
+            
+            enviar_paquete(paquete, cliente_fd);
+            eliminar_paquete(paquete);
+            // ----------------------------------
+
             log_info(logger, "[Worker %d] Handshake atendido, se envió BLOCK_SIZE=%d",
-                     worker_id, BLOCK_SIZE);
+                     worker_id, tam_bloque_local);
             break;
         }
 
