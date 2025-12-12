@@ -55,7 +55,7 @@ t_instruccion_worker parsear_instruccion(char* linea, char** arg1, char** arg2, 
     }
     if (strcmp(instruccion, "READ") == 0) {
         *arg1 = strtok(NULL, ":");
-        *arg2 = strtok(NULL, "");
+        *arg2 = strtok(NULL, " ");
         *arg3 = strtok(NULL, " "); // Dirección Base (Nuevo)
         *arg4 = strtok(NULL, "");  // Tamaño (Nuevo)
         return IN_READ;
@@ -496,7 +496,7 @@ void activar_QI(int conexion_master, int conexion_storage) {
         }
     }
 }
-
+/*
 void procesar_query(char* query_path, int pc, int conexion_master, int conexion_storage) {
     char full_path[256];
     snprintf(full_path, sizeof(full_path), "../query_control%s", query_path);
@@ -567,7 +567,107 @@ void procesar_query(char* query_path, int pc, int conexion_master, int conexion_
         log_error(logger, "No se pudo leer la linea %d del archivo %s", pc, full_path);
     }
 }
+*/
+void procesar_query(char* query_path, int pc, int conexion_master, int conexion_storage) {
+    char full_path[256];
+    snprintf(full_path, sizeof(full_path), "../query_control%s", query_path);
 
+    FILE* query_file = fopen(full_path, "r");
+    if (query_file == NULL) {
+        log_error(logger, "No se pudo abrir el archivo de query: %s", full_path);
+        return;
+    }
+
+    char* linea = get_line(query_file, pc);
+    fclose(query_file);
+
+    if (linea != NULL) {
+        log_info(logger, "Ejecutando linea %d: %s", pc, linea);
+        
+        // --- FIX 1: Inicializar en NULL ---
+        char *arg1 = NULL, *arg2 = NULL, *arg3 = NULL, *arg4 = NULL;
+        
+        char* linea_copy = strdup(linea); 
+        t_instruccion_worker instruccion = parsear_instruccion(linea_copy, &arg1, &arg2, &arg3, &arg4);
+
+        usleep(retardo_memoria * 1000);
+
+        switch (instruccion) {
+            case IN_CREATE:
+                // Validamos args
+                if(arg1 && arg2) execute_create(arg1, arg2, conexion_storage);
+                else log_error(logger, "Error parseando CREATE");
+                break;
+                
+            case IN_TRUNCATE:
+                // --- FIX 2: Validar antes de atoi ---
+                if (arg1 && arg2 && arg3) {
+                    execute_truncate(arg1, arg2, atoi(arg3), conexion_storage);
+                } else {
+                    log_error(logger, "Error parseando TRUNCATE (args nulos)");
+                }
+                break;
+                
+            case IN_WRITE:
+                if (arg1 && arg2 && arg3 && arg4) {
+                    execute_write(arg1, arg2, atoi(arg3), arg4, conexion_storage);
+                } else {
+                     log_error(logger, "Error parseando WRITE");
+                }
+                break;
+                
+            case IN_READ:
+                // FIX de parser READ pendiente, pero validamos igual
+                if (arg1 && arg2 && arg3 && arg4) {
+                    execute_read(arg1, arg2, atoi(arg3), atoi(arg4), conexion_master, conexion_storage);
+                } else {
+                    log_error(logger, "Error parseando READ");
+                }
+                break;
+                
+            case IN_TAG:
+                 if (arg1 && arg2 && arg3 && arg4) execute_tag(arg1, arg2, arg3, arg4, conexion_storage);
+                 else log_error(logger, "Error parseando TAG");
+                break;
+                
+            case IN_COMMIT:
+                execute_commit(arg1, arg2, conexion_storage);
+                break;
+                
+            case IN_FLUSH:
+                execute_flush(arg1, arg2, conexion_storage);
+                break;
+                
+            case IN_DELETE:
+                execute_delete(arg1, arg2, conexion_storage);
+                break;
+                
+            case IN_END:
+                execute_end(conexion_master);
+                free(linea_copy);
+                free(linea);
+                return; // END no manda QUERY_OK genérico
+                
+            default:
+                log_warning(logger, "Instruccion invalida en linea %d: %s", pc, linea);
+                break;
+        }
+        
+        free(linea_copy);
+        free(linea);
+        
+        // Enviamos OK al master para que siga con la próxima
+        t_paquete* paquete = crear_paquete();
+        paquete->codigo_operacion = QUERY_OK;
+        enviar_paquete(paquete, conexion_master);
+        eliminar_paquete(paquete);
+        log_info(logger, "Notificacion de exito de instruccion enviada a Master.");
+
+    } else {
+        log_error(logger, "No se pudo leer la linea %d del archivo %s", pc, full_path);
+        // Deberías avisar al Master del error o abortar, pero por ahora dejalo así.
+    }
+}
 char* get_line(FILE* file, int line_number) {
     char* line = NULL;
     size_t len = 0;

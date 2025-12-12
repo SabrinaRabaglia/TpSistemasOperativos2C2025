@@ -82,14 +82,19 @@ static t_worker *_tomar_worker_libre(void)
 
 void planificador_intentar_despachar(void)
 {
+    log_warning(logger, ">>> DEBUG: Entrando a planificador_intentar_despachar");
     // Tomamos una query READY y un worker libre; si cualquiera falta, no hacemos nada.
     t_query *q = obtener_proxima_query_ready();
-    if (!q)
+    if (!q){
+        log_warning(logger, ">>> DEBUG: No hay queries en READY. Cancelando despacho.");
         return;
-
+    }
+        
+    log_warning(logger, ">>> DEBUG: Se tomó la Query ID %d (PC: %d). Buscando Worker libre...", q->query_id, q->pc);
     t_worker *w = _tomar_worker_libre();
     if (!w)
     {
+        log_warning(logger, ">>> DEBUG: No se encontró Worker LIBRE. Devolviendo Query %d a READY.", q->query_id);
         // No había worker libre → devolvemos la query a READY
         pthread_mutex_lock(&MUTEX_READY);
         q->estado = QUERY_READY;
@@ -131,7 +136,7 @@ void planificador_intentar_despachar(void)
         pthread_mutex_unlock(&MUTEX_WORKER);
         return;
     }
-
+    log_warning(logger, ">>> DEBUG: Despacho EXITOSO. Query %d enviada a Worker %d", q->query_id, w->socket_worker);
     // Envío OK: la query queda en EXEC (ya movida) y el worker queda ocupado.
     // Cuando el Worker envíe QUERY_OK, volveremos a despacharla con el PC incrementado
 }
