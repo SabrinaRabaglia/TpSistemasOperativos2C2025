@@ -1,6 +1,7 @@
 #include "crear_conexion.h"
 #include <pthread.h>
-#include "protocol.h"
+//#include "protocol.h"
+#include <utils/protocol.h>
 
 #include <stdlib.h>
 #include <stdio.h>

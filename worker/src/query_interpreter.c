@@ -87,7 +87,9 @@ t_instruccion_worker parsear_instruccion(char* linea, char** arg1, char** arg2, 
 void execute_create(char* file_name, char* tag, int conexion_storage) {
     log_info(logger, "Ejecutando CREATE: %s:%s", file_name, tag);
     t_paquete* paquete = crear_paquete();
-    paquete->codigo_operacion = CREATE_FILE;
+    //paquete->codigo_operacion = CREATE_FILE;
+    //todo REVISAR POR FAVOR!!!
+    paquete->codigo_operacion = OP_STORAGE_CREATE;
     int size = 0;
     agregar_a_paquete(paquete, file_name, strlen(file_name) + 1);
     agregar_a_paquete(paquete, tag, strlen(tag) + 1);
@@ -100,15 +102,24 @@ void execute_create(char* file_name, char* tag, int conexion_storage) {
 void execute_truncate(char* file_name, char* tag, int size, int conexion_storage) {
     log_info(logger, "Ejecutando TRUNCATE: %s:%s %d", file_name, tag, size);
     t_paquete* paquete = crear_paquete();
-    paquete->codigo_operacion = TRUNCATE_FILE;
+    //paquete->codigo_operacion = TRUNCATE_FILE;
+    paquete->codigo_operacion = OP_STORAGE_TRUNCATE;
     agregar_a_paquete(paquete, file_name, strlen(file_name) + 1);
     agregar_a_paquete(paquete, tag, strlen(tag) + 1);
     agregar_a_paquete(paquete, &size, sizeof(int));
     enviar_paquete(paquete, conexion_storage);
     eliminar_paquete(paquete);
     log_info(logger, "Peticion TRUNCATE enviada a Storage.");
+    //REVISAR si esto hay que sacarlo, es sincro con storage
+    int cod_op = recibir_operacion(conexion_storage);
+    if (cod_op > 0) {
+        int temp_size;
+        void* buffer = recibir_buffer(&temp_size, conexion_storage);
+        free(buffer); // Solo nos importa que llegó el OK
+        log_info(logger, "Storage confirmó TRUNCATE exitoso.");
+    }
 }
-
+/*
 void execute_write(char* file_name, char* tag, int base_address, char* content, int conexion_storage) {
     log_info(logger, "Ejecutando WRITE: %s:%s %d %s", file_name, tag, base_address, content);
     // TODO: Implementar la logica de WRITE. 
@@ -122,8 +133,25 @@ void execute_write(char* file_name, char* tag, int base_address, char* content, 
     enviar_paquete(paquete, conexion_storage);
     eliminar_paquete(paquete);
     log_info(logger, "Peticion WRITE enviada a Storage.");
-}
+}*/
+void execute_write(char* file_name, char* tag, int dir_base, char* contenido, int conexion_storage) {
+    log_info(logger, "Ejecutando WRITE en %s:%s Dir: %d", file_name, tag, dir_base);
 
+    // 1. Armar el ID completo "Archivo:Tag"
+    char* path_completo = string_from_format("%s:%s", file_name, tag);
+
+    // 2. Calcular Página y Offset (Usando la variable global TAM_PAGINA de memoria.h)
+    int nro_pagina = dir_base / TAM_PAGINA;
+    int offset = dir_base % TAM_PAGINA;
+    int len = strlen(contenido) + 1; // +1 para el \0
+
+    // 3. Llamar a TU función de memoria
+    // Le pasamos conexion_storage por si hay Page Fault
+    escribir_en_memoria(path_completo, nro_pagina, offset, contenido, len, conexion_storage);
+
+    free(path_completo);
+}
+/*
 void execute_read(char* file_name, char* tag, int conexion_master, int conexion_storage) {
     log_info(logger, "Ejecutando READ: %s:%s", file_name, tag);
 
@@ -165,11 +193,38 @@ void execute_read(char* file_name, char* tag, int conexion_master, int conexion_
         log_error(logger, "Error al recibir datos de Storage para READ. Codigo de operacion: %d", op);
     }
 }
+*/
 
+// TODO Arreglar la firma que se rompe todo mal
+void execute_read(char* file_name, char* tag, int dir_base, int tamanio, int conexion_master, int conexion_storage) {
+    log_info(logger, "Ejecutando READ en %s:%s Dir: %d Size: %d", file_name, tag, dir_base, tamanio);
+
+    char* path_completo = string_from_format("%s:%s", file_name, tag);
+    int nro_pagina = dir_base / TAM_PAGINA;
+    int offset = dir_base % TAM_PAGINA;
+
+    // 1. Leer de TU memoria
+    void* datos_leidos = leer_de_memoria(path_completo, nro_pagina, offset, tamanio, conexion_storage);
+
+    // 2. Mandar el resultado al Master (READ_RESULT)
+    if (datos_leidos != NULL) {
+        t_paquete* paquete = crear_paquete();
+        paquete->codigo_operacion = READ_RESULT;
+        agregar_a_paquete(paquete, datos_leidos, tamanio);
+        enviar_paquete(paquete, conexion_master);
+        eliminar_paquete(paquete);
+        free(datos_leidos);
+    } else {
+        log_error(logger, "Fallo al leer de memoria (Page Fault no resuelto)");
+    }
+    
+    free(path_completo);
+}
 void execute_tag(char* file_name_origen, char* tag_origen, char* file_name_destino, char* tag_destino, int conexion_storage) {
     log_info(logger, "Ejecutando TAG: %s:%s %s:%s", file_name_origen, tag_origen, file_name_destino, tag_destino);
     t_paquete* paquete = crear_paquete();
-    paquete->codigo_operacion = TAG_FILE;
+    //paquete->codigo_operacion = TAG_FILE;
+    paquete->codigo_operacion = OP_STORAGE_TAG; 
     agregar_a_paquete(paquete, file_name_origen, strlen(file_name_origen) + 1);
     agregar_a_paquete(paquete, tag_origen, strlen(tag_origen) + 1);
     agregar_a_paquete(paquete, file_name_destino, strlen(file_name_destino) + 1);
@@ -177,19 +232,29 @@ void execute_tag(char* file_name_origen, char* tag_origen, char* file_name_desti
     enviar_paquete(paquete, conexion_storage);
     eliminar_paquete(paquete);
     log_info(logger, "Peticion TAG enviada a Storage.");
+    //REVISAR, sincro con storage
+    int size;
+    int cod_op = recibir_operacion(conexion_storage);
+    if (cod_op > 0) free(recibir_buffer(&size, conexion_storage));
 }
 
 void execute_commit(char* file_name, char* tag, int conexion_storage) {
     log_info(logger, "Ejecutando COMMIT: %s:%s", file_name, tag);
     execute_flush(file_name, tag, conexion_storage);
     t_paquete* paquete = crear_paquete();
-    paquete->codigo_operacion = COMMIT_FILE;
+    //paquete->codigo_operacion = COMMIT_FILE;
+    paquete->codigo_operacion = OP_STORAGE_COMMIT_TAG;
     agregar_a_paquete(paquete, file_name, strlen(file_name) + 1);
     agregar_a_paquete(paquete, tag, strlen(tag) + 1);
     enviar_paquete(paquete, conexion_storage);
     eliminar_paquete(paquete);
     log_info(logger, "Peticion COMMIT enviada a Storage.");
+    //REVISAR sincro storage
+    int size;
+    int cod_op = recibir_operacion(conexion_storage);
+    if (cod_op > 0) free(recibir_buffer(&size, conexion_storage));
 }
+
 
 void execute_flush(char* file_name, char* tag, int conexion_storage) {
     log_info(logger, "Ejecutando FLUSH: %s:%s", file_name, tag);
@@ -205,13 +270,19 @@ void execute_flush(char* file_name, char* tag, int conexion_storage) {
 void execute_delete(char* file_name, char* tag, int conexion_storage) {
     log_info(logger, "Ejecutando DELETE: %s:%s", file_name, tag);
     t_paquete* paquete = crear_paquete();
-    paquete->codigo_operacion = DELETE_FILE;
+    //paquete->codigo_operacion = DELETE_FILE;
+    paquete->codigo_operacion = OP_STORAGE_DELETE_TAG;
     agregar_a_paquete(paquete, file_name, strlen(file_name) + 1);
     agregar_a_paquete(paquete, tag, strlen(tag) + 1);
     enviar_paquete(paquete, conexion_storage);
     eliminar_paquete(paquete);
     log_info(logger, "Peticion DELETE enviada a Storage.");
+    //REVISAR, sincro con storage
+    int size;
+    int cod_op = recibir_operacion(conexion_storage);
+    if (cod_op > 0) free(recibir_buffer(&size, conexion_storage));
 }
+
 
 void execute_end(int conexion_master) {
     log_info(logger, "Ejecutando END: Informando a Master.");

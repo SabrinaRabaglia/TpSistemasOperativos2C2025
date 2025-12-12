@@ -1,6 +1,8 @@
 #ifndef PROTOCOL_H_
 #define PROTOCOL_H_
 
+#include <stdint.h> 
+#include <stddef.h>
 typedef enum {
     MENSAJE =1,
     PAQUETE =2,
@@ -14,7 +16,7 @@ typedef enum {
     EXECUTE_QUERY=10,
     COMMIT_FILE=11,
     FLUSH_FILE=12,
-    DELETE_FILE=17,
+    DELETE_FILE=13,
     QUERY_OK=14,
     QUERY_FINISHED=15,
 
@@ -27,5 +29,12 @@ typedef enum {
     OP_STORAGE_COMMIT_TAG =22,
     OP_STORAGE_DELETE_TAG=23 
 } op_code;
+
+
+//si funciona lloro
+int proto_send_frame(int fd, uint32_t opcode, const void* payload, uint32_t length);
+int proto_recv_frame(int fd, uint32_t* opcode, void** payload, uint32_t* length);
+int proto_send_u32(int fd, uint32_t opcode, uint32_t value);
+int proto_recv_u32_payload(int fd, uint32_t* value_out);
 
 #endif /* PROTOCOL_H_ */

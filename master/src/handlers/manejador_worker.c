@@ -134,13 +134,28 @@ void planificador_intentar_despachar(void)
 
     // Envío OK: la query queda en EXEC (ya movida) y el worker queda ocupado.
     // Cuando el Worker envíe QUERY_OK, volveremos a despacharla con el PC incrementado
-}/* original
+}
+
 
 void manejar_worker(int socket_worker)
 {
     registrar_worker(socket_worker);
 
-    // Tras registrar, intentamos despachar (por si ya hay READY esperando)
+    // --- FIX 1: LIMPIEZA DE HANDSHAKE (ID del Worker) ---
+    // Consumimos el primer mensaje (ID) para limpiar el socket antes del bucle
+    int cod_op_handshake = recibir_operacion(socket_worker);
+    if (cod_op_handshake != -1) {
+        int size;
+        void* buffer = recibir_buffer(&size, socket_worker);
+        free(buffer);
+        log_info(logger, "## Handshake inicial completado y limpiado (socket=%d)", socket_worker);
+    } else {
+        remover_worker(socket_worker);
+        return;
+    }
+    // ----------------------------------------------------
+
+    // Tras registrar, intentamos despachar
     planificador_intentar_despachar();
 
     // Escuchamos las respuestas del worker
@@ -157,12 +172,15 @@ void manejar_worker(int socket_worker)
 
         switch (cod_op) {
             case QUERY_OK: {
-                // El worker terminó una instrucción exitosamente
-                // La query debe volver a READY para ejecutar la siguiente instrucción
-                
+                // --- FIX 2: CONSUMIR EL RESTO DEL PAQUETE ---
+                // Aunque no traiga datos útiles, hay que leer el tamaño (0) del socket
+                int size;
+                void* buffer = recibir_buffer(&size, socket_worker);
+                free(buffer); 
+                // --------------------------------------------
+
                 log_info(logger, "## Worker (socket=%d) completó una instrucción", socket_worker);
                 
-                // Buscar el worker y marcarlo como libre
                 t_worker* worker_actual = NULL;
                 pthread_mutex_lock(&MUTEX_WORKER);
                 for (int i = 0; i < list_size(WORKERS); i++) {
@@ -175,16 +193,11 @@ void manejar_worker(int socket_worker)
                 }
                 pthread_mutex_unlock(&MUTEX_WORKER);
                 
-                // Buscar la query que estaba ejecutando este worker (primera de EXEC que tiene estado EXEC)
-                // Por simplicidad, asumimos que la primera query en EXEC es la que estaba ejecutando
                 pthread_mutex_lock(&MUTEX_READY);
                 if (list_size(LISTA_EXEC) > 0) {
-                    // Tomamos la última query agregada (la que acabamos de ejecutar)
-                    // En una implementación más robusta, el worker debería enviar el query_id
                     for (int i = 0; i < list_size(LISTA_EXEC); i++) {
                         t_query* q = list_get(LISTA_EXEC, i);
                         if (q && q->estado == QUERY_EXEC) {
-                            // Mover la query de EXEC a READY para continuar con la siguiente instrucción
                             list_remove(LISTA_EXEC, i);
                             q->estado = QUERY_READY;
                             list_add(COLA_READY, q);
@@ -200,10 +213,15 @@ void manejar_worker(int socket_worker)
             }
             
             case QUERY_FINISHED: {
-                // La query terminó completamente (instrucción END)
+                // --- FIX 3: CONSUMIR EL RESTO DEL PAQUETE ---
+                // Igual que arriba, limpiamos el socket
+                int size;
+                void* buffer = recibir_buffer(&size, socket_worker);
+                free(buffer);
+                // --------------------------------------------
+
                 log_info(logger, "## Worker (socket=%d) finalizó una query", socket_worker);
                 
-                // Marcar worker como libre
                 pthread_mutex_lock(&MUTEX_WORKER);
                 for (int i = 0; i < list_size(WORKERS); i++) {
                     t_worker* w = list_get(WORKERS, i);
@@ -214,7 +232,6 @@ void manejar_worker(int socket_worker)
                 }
                 pthread_mutex_unlock(&MUTEX_WORKER);
                 
-                // Remover la query de EXEC y cambiar su estado a EXIT
                 pthread_mutex_lock(&MUTEX_READY);
                 for (int i = 0; i < list_size(LISTA_EXEC); i++) {
                     t_query* q = list_get(LISTA_EXEC, i);
@@ -222,12 +239,10 @@ void manejar_worker(int socket_worker)
                         q->estado = QUERY_EXIT;
                         log_info(logger, "## Query %d finalizada exitosamente (PC final=%d)", q->query_id, q->pc);
                         
-                        // TODO: Notificar al Query Control que la query terminó
-                        // Por ahora solo la removemos de EXEC
                         list_remove(LISTA_EXEC, i);
                         
-                        // Liberar la query ya que terminó
-                        free(q->path_query);
+                        // IMPORTANTE: Liberar memoria de la query
+                        if(q->path_query) free(q->path_query);
                         free(q);
                         break;
                     }
@@ -239,7 +254,7 @@ void manejar_worker(int socket_worker)
             }
             
             case READ_RESULT: {
-                // El worker envía resultados de una operación READ
+                // Este ya estaba bien, lo dejamos igual
                 int size;
                 void* buffer = recibir_buffer(&size, socket_worker);
                 
@@ -257,63 +272,7 @@ void manejar_worker(int socket_worker)
         }
     }
 }
-*/
 
-void manejar_worker(int socket_worker)
-{
-    registrar_worker(socket_worker);
-
-    // --- FIX: CONSUMIR HANDSHAKE INICIAL ---
-    // El Worker manda su ID apenas se conecta. Tenemos que sacarlo del buffer
-    // antes de empezar a esperar respuestas de queries.
-    int cod_op_handshake = recibir_operacion(socket_worker);
-    
-    if (cod_op_handshake > 0) {
-        int size;
-        // Recibimos el buffer con el ID (lo descartamos o lo guardamos si quisieramos)
-        void* buffer = recibir_buffer(&size, socket_worker);
-        free(buffer); 
-        log_info(logger, "## Handshake inicial con Worker completado (socket=%d)", socket_worker);
-    } else {
-        log_error(logger, "## Error al recibir handshake del Worker. Desconectando.");
-        remover_worker(socket_worker);
-        return;
-    }
-    // ----------------------------------------
-
-    // Tras registrar y limpiar el handshake, intentamos despachar
-    planificador_intentar_despachar();
-
-    // Escuchamos las respuestas del worker
-    while (1)
-    {
-        int cod_op = recibir_operacion(socket_worker);
-        log_info(logger, "Este es el codigo de operacion: %d", cod_op);
-        if (cod_op <= 0) {
-            // Worker desconectado
-            remover_worker(socket_worker);
-            // IMPORTANTE: Si se va, hay que ver si hay otro libre para la query pendiente
-            planificador_intentar_despachar(); 
-            break;
-        }
-
-        switch (cod_op) {
-            // ... (el resto de tu switch queda igual) ...
-            case QUERY_OK: 
-                // ...
-                break;
-            case QUERY_FINISHED:
-                // ...
-                break;
-            case READ_RESULT:
-                // ...
-                break;
-            default:
-                log_warning(logger, "Operación desconocida del Worker %d: %d", socket_worker, cod_op);
-                break;
-        }
-    }
-}
 
 // ==================== FUNCIONES ESTÁTICAS ====================
 

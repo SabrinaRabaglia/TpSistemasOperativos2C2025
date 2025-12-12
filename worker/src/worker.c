@@ -64,6 +64,9 @@ int main(int argc, char* argv[]) {
     int conexion_master = conectar_a_master(id_actual); 
     enviar_ID_WORKER_a_master (conexion_master, id_actual);
     log_info(logger, "Worker (ID: %d) listo y esperando querys...", id_actual);
+
+    log_info(logger, "-------------------------------");
+    log_info(logger, "DEBUG PROTOCOLO: EXECUTE_QUERY vale: %d", EXECUTE_QUERY);
     
 
     //logica del modulo

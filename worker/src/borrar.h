@@ -14,7 +14,7 @@ typedef enum {
     EXECUTE_QUERY=10,
     COMMIT_FILE=11,
     FLUSH_FILE=12,
-    DELETE_FILE=17,
+    DELETE_FILE=13,
     QUERY_OK=14,
     QUERY_FINISHED=15,
 
