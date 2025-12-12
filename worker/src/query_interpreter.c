@@ -53,6 +53,8 @@ t_instruccion_worker parsear_instruccion(char* linea, char** arg1, char** arg2, 
     if (strcmp(instruccion, "READ") == 0) {
         *arg1 = strtok(NULL, ":");
         *arg2 = strtok(NULL, "");
+        *arg3 = strtok(NULL, " "); // Dirección Base (Nuevo)
+        *arg4 = strtok(NULL, "");  // Tamaño (Nuevo)
         return IN_READ;
     }
     if (strcmp(instruccion, "TAG") == 0) {
@@ -255,7 +257,8 @@ void execute_commit(char* file_name, char* tag, int conexion_storage) {
     if (cod_op > 0) free(recibir_buffer(&size, conexion_storage));
 }
 
-
+//Esta es la versión vieja
+/*
 void execute_flush(char* file_name, char* tag, int conexion_storage) {
     log_info(logger, "Ejecutando FLUSH: %s:%s", file_name, tag);
     t_paquete* paquete = crear_paquete();
@@ -266,7 +269,21 @@ void execute_flush(char* file_name, char* tag, int conexion_storage) {
     eliminar_paquete(paquete);
     log_info(logger, "Peticion FLUSH enviada a Storage.");
 }
-
+*/
+//Esta es la nueva versión 
+void execute_flush(char* file_name, char* tag, int conexion_storage) {
+    log_info(logger, "Ejecutando FLUSH: %s:%s", file_name, tag);
+    
+    // 1. Unificar nombre y tag
+    char* path_completo = string_from_format("%s:%s", file_name, tag);
+    
+    // 2. Delegar el trabajo a la Memoria
+    memoria_hacer_flush(path_completo, conexion_storage);
+    
+    free(path_completo);
+    
+    // Nota: FLUSH no necesita avisarle nada al Master, es una operación interna de mantenimiento.
+}
 void execute_delete(char* file_name, char* tag, int conexion_storage) {
     log_info(logger, "Ejecutando DELETE: %s:%s", file_name, tag);
     t_paquete* paquete = crear_paquete();
@@ -391,7 +408,7 @@ void procesar_query(char* query_path, int pc, int conexion_master, int conexion_
                 execute_write(arg1, arg2, atoi(arg3), arg4, conexion_storage);
                 break;
             case IN_READ:
-                execute_read(arg1, arg2, conexion_master, conexion_storage);
+                execute_read(arg1, arg2, atoi(arg3), atoi(arg4), conexion_master, conexion_storage);
                 break;
             case IN_TAG:
                 execute_tag(arg1, arg2, arg3, arg4, conexion_storage);

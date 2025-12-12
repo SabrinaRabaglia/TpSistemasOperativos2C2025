@@ -51,7 +51,7 @@ t_marco* buscar_marco_libre() {
 
 
 // Helper: Simula enviar datos sucios al Storage (Flush)
-void enviar_escritura_a_storage(char* path, int nro_pagina, void* contenido) {
+void enviar_escritura_a_storage(char* path, int nro_pagina, void* contenido, int conexion_storage) {
     // TODO: Implementar protocolo real (WRITE)
     log_info(logger, "FLUSH: Guardando en Storage: %s - Pag %d", path, nro_pagina);
 }
@@ -105,7 +105,7 @@ void cargar_pagina_en_memoria(char* path, int nro_pagina, int conexion_storage) 
         // A. FLUSH: Si la víctima estaba sucia, guardamos en disco
         if (marco_destino->bit_modificado) {
             void* datos_sucios = (char*)espacio_memoria + (marco_destino->id_marco * TAM_PAGINA);
-            enviar_escritura_a_storage(marco_destino->path_file_tag, marco_destino->num_pagina, datos_sucios);
+            enviar_escritura_a_storage(marco_destino->path_file_tag, marco_destino->num_pagina, datos_sucios, conexion_storage);
             log_info(logger, "REEMPLAZO: Flush realizado de %s Pag %d", marco_destino->path_file_tag, marco_destino->num_pagina);
         }
 
@@ -269,7 +269,48 @@ void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer, int
     return buffer_leido;
 }
 
+// flush --- 
 
+void memoria_hacer_flush(char* path, int conexion_storage) {
+    
+    // 1. Buscamos la tabla de páginas del archivo
+    // Usamos el helper que ya tenés. Si no existe la tabla, no hay nada que flushear.
+    t_tabla_paginas* tabla = obtener_tabla_de_paginas(path);
+    
+    // Si la lista de páginas está vacía, nos vamos
+    if (tabla == NULL || list_is_empty(tabla->paginas)) {
+        log_info(logger, "FLUSH: No hay páginas cargadas para %s", path);
+        return;
+    }
+
+    log_info(logger, "FLUSH: Iniciando volcado de %s", path);
+
+    // 2. Recorremos todas las páginas que este archivo tiene en RAM
+    for (int i = 0; i < list_size(tabla->paginas); i++) {
+        
+        t_entrada_pagina* entrada = (t_entrada_pagina*) list_get(tabla->paginas, i);
+        
+        // Obtenemos el marco físico real
+        t_marco* marco = (t_marco*) list_get(tabla_de_marcos, entrada->marco_asignado);
+
+        // 3. Chequeamos si está "sucia" (bit M = 1)
+        if (marco->bit_modificado) {
+            
+            // Calculamos la dirección de memoria real
+            void* datos_reales = (char*)espacio_memoria + (marco->id_marco * TAM_PAGINA);
+            
+            // Enviamos a Storage usando tu helper 'enviar_escritura_a_storage'
+            // (Asegurate de que este helper tenga la lógica de sockets real ahora)
+            enviar_escritura_a_storage(path, entrada->nro_pagina, datos_reales, conexion_storage);
+            
+            // 4. ¡IMPORTANTE! Marcamos como limpia (M = 0)
+            marco->bit_modificado = false; 
+            
+            log_info(logger, "FLUSH: Página %d guardada correctamente.", entrada->nro_pagina);
+        }
+    }
+    log_info(logger, "FLUSH: Finalizado para %s", path);
+}
 
 //clean up
 

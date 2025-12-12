@@ -58,6 +58,8 @@ void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int t
 
 void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer, int conexion_storage);
 
+void memoria_hacer_flush(char* path, int conexion_storage);
+
 //t_marco* cargar_pagina_en_memoria(char* archivo, int nro_pagina, void* contenido) ;
 
 //t_marco* ejecutar_algoritmo_reemplazo();
