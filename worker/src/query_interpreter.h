@@ -2,6 +2,7 @@
 #define QUERY_INTERPRETER_H_
 
 #include <worker.h>
+#include "memoria.h"
 
 void activar_QI(int conexion_master, int conexion_storage);
 

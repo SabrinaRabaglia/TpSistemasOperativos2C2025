@@ -16,6 +16,8 @@ static int aux_nro_pagina_buscado = -1;
 // Variable auxiliar para el borrado (desvinculación)
 static int aux_pag_a_borrar = -1;
 
+extern int QUERY_ID_ACTUAL;
+
 
 // --------------criterios de busqueda de cosas --------------------
 //estas funciones son los criterios q usa list_find , PRIVADAS DEL ARCHIVOO
@@ -50,19 +52,69 @@ t_marco* buscar_marco_libre() {
 }
 
 
-// Helper: Simula enviar datos sucios al Storage (Flush)
-void enviar_escritura_a_storage(char* path, int nro_pagina, void* contenido, int conexion_storage) {
-    // TODO: Implementar protocolo real (WRITE)
-    log_info(logger, "FLUSH: Guardando en Storage: %s - Pag %d", path, nro_pagina);
+void enviar_escritura_a_storage(char* path_file_tag, int nro_pagina, void* contenido, int conexion_storage) {
+    char** partes = string_split(path_file_tag, ":");
+    char* file = partes[0];
+    char* tag = partes[1];
+
+    t_paquete* paquete = crear_paquete();
+    paquete->codigo_operacion = OP_STORAGE_WRITE_BLOCK;
+    
+    // --- CORRECCIÓN: ENVIAR QUERY_ID PRIMERO ---
+    agregar_a_paquete(paquete, &QUERY_ID_ACTUAL, sizeof(int));
+    agregar_a_paquete(paquete, file, strlen(file) + 1);
+    agregar_a_paquete(paquete, tag, strlen(tag) + 1);
+    agregar_a_paquete(paquete, &nro_pagina, sizeof(int));
+    
+    // Contenido del bloque
+    agregar_a_paquete(paquete, contenido, TAM_PAGINA);
+
+    enviar_paquete(paquete, conexion_storage);
+    eliminar_paquete(paquete);
+
+    // Esperar confirmación
+    int resultado;
+    recv(conexion_storage, &resultado, sizeof(int), MSG_WAITALL);
+    
+    if (resultado != 0) {
+        log_error(logger, "Fallo WRITE_BLOCK en Storage. Error: %d", resultado);
+    }
+
+    string_array_destroy(partes);
 }
 
-void* solicitar_valor_a_storage(char* path, int nro_pagina, int conexion_storage) {
-    // TODO: Implementar protocolo real (recv/send)
-    log_info(logger, "RED: Solicitando al Storage (Sock %d): %s - Pag %d", conexion_storage, path, nro_pagina);
+void* solicitar_valor_a_storage(char* path_file_tag, int nro_pagina, int conexion_storage) {
+    char** partes = string_split(path_file_tag, ":");
+    char* file = partes[0];
+    char* tag = partes[1];
+
+    t_paquete* paquete = crear_paquete();
+    paquete->codigo_operacion = OP_STORAGE_READ_BLOCK;
     
-    void* contenido = malloc(TAM_PAGINA);
-    memset(contenido, 0, TAM_PAGINA); // Devolvemos página limpia por ahora
-    return contenido; 
+    // --- CORRECCIÓN: ENVIAR QUERY_ID PRIMERO ---
+    agregar_a_paquete(paquete, &QUERY_ID_ACTUAL, sizeof(int));
+    agregar_a_paquete(paquete, file, strlen(file) + 1);
+    agregar_a_paquete(paquete, tag, strlen(tag) + 1);
+    agregar_a_paquete(paquete, &nro_pagina, sizeof(int)); 
+
+    enviar_paquete(paquete, conexion_storage);
+    eliminar_paquete(paquete);
+
+    // Recibir respuesta: int resultado + contenido
+    int resultado;
+    recv(conexion_storage, &resultado, sizeof(int), MSG_WAITALL);
+
+    void* bloque = malloc(TAM_PAGINA);
+    
+    if (resultado == 0) { // FS_OK
+        recv(conexion_storage, bloque, TAM_PAGINA, MSG_WAITALL);
+    } else {
+        log_error(logger, "Fallo READ_BLOCK en Storage. Error: %d", resultado);
+        memset(bloque, 0, TAM_PAGINA);
+    }
+
+    string_array_destroy(partes);
+    return bloque;
 }
 t_tabla_paginas* obtener_tabla_de_paginas(char* path_archivo) {
     
