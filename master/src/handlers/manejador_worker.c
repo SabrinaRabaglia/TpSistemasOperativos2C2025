@@ -177,6 +177,7 @@ void manejar_worker(int socket_worker)
 
         switch (cod_op) {
             case QUERY_OK: {
+                /*
                 // --- FIX 2: CONSUMIR EL RESTO DEL PAQUETE ---
                 // Aunque no traiga datos útiles, hay que leer el tamaño (0) del socket
                 int size;
@@ -185,6 +186,20 @@ void manejar_worker(int socket_worker)
                 // --------------------------------------------
 
                 log_info(logger, "## Worker (socket=%d) completó una instrucción", socket_worker);
+                */
+                int size;
+                recv(socket_worker, &size, sizeof(int), MSG_WAITALL);
+
+                // Si por casualidad el Worker mandó algo extra (size > 0), lo consumimos para limpiar
+                if (size > 0) {
+                    void* buffer_basura = malloc(size);
+                    recv(socket_worker, buffer_basura, size, MSG_WAITALL);
+                    free(buffer_basura);
+                }
+                // ---------------------------
+
+                log_info(logger, "## Worker (socket=%d) completó una instrucción", socket_worker);
+                
                 
                 t_worker* worker_actual = NULL;
                 pthread_mutex_lock(&MUTEX_WORKER);
@@ -218,6 +233,7 @@ void manejar_worker(int socket_worker)
             }
             
             case QUERY_FINISHED: {
+                /*
                 // --- FIX 3: CONSUMIR EL RESTO DEL PAQUETE ---
                 // Igual que arriba, limpiamos el socket
                 int size;
@@ -227,6 +243,19 @@ void manejar_worker(int socket_worker)
 
                 log_info(logger, "## Worker (socket=%d) finalizó una query", socket_worker);
                 
+                */
+                // --- FIX SIN TOCAR UTILS ---
+                int size;
+                recv(socket_worker, &size, sizeof(int), MSG_WAITALL);
+
+                if (size > 0) {
+                    void* buffer_basura = malloc(size);
+                    recv(socket_worker, buffer_basura, size, MSG_WAITALL);
+                    free(buffer_basura);
+                }
+                // ---------------------------
+
+                log_info(logger, "## Worker (socket=%d) finalizó una query", socket_worker);
                 pthread_mutex_lock(&MUTEX_WORKER);
                 for (int i = 0; i < list_size(WORKERS); i++) {
                     t_worker* w = list_get(WORKERS, i);
