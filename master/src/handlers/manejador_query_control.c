@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
+#include "manejador_worker.h"
 
 static int obtener_nivel_multiprocesamiento_actual(void) {
     return 0; // TODO: reemplazar cuando tengamos la lista de workers conectados
@@ -72,6 +73,7 @@ void manejar_query_control(int socket_query_control) {
 
             asociar_query_a_conexion(socket_query_control, query);
             encolar_en_ready(query);
+            planificador_intentar_despachar();
 
             int nivel_multiprocesamiento = 0; // TODO: reemplazar por cantidad de workers conectados
 

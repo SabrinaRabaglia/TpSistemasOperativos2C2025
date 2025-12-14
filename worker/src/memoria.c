@@ -73,8 +73,12 @@ void enviar_escritura_a_storage(char* path_file_tag, int nro_pagina, void* conte
     eliminar_paquete(paquete);
 
     // Esperar confirmación
-    int resultado;
-    recv(conexion_storage, &resultado, sizeof(int), MSG_WAITALL);
+    int resultado = -1;
+        ssize_t n = recv(conexion_storage, &resultado, sizeof(int), MSG_WAITALL);
+        if (n <= 0) {
+            log_error(logger, "Storage desconectado mientras esperaba resultado READ_BLOCK (recv=%ld)", (long)n);
+            return -1;
+        }
     
     if (resultado != 0) {
         log_error(logger, "Fallo WRITE_BLOCK en Storage. Error: %d", resultado);

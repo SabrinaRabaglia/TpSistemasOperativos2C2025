@@ -569,8 +569,13 @@ void procesar_query(char* query_path, int pc, int conexion_master, int conexion_
 }
 */
 void procesar_query(char* query_path, int pc, int conexion_master, int conexion_storage) {
-    char full_path[256];
-    snprintf(full_path, sizeof(full_path), "../query_control%s", query_path);
+    char full_path[512];
+
+    if (query_path[0] == '/') {
+        snprintf(full_path, sizeof(full_path), "../query_control%s", query_path);
+    } else {
+        snprintf(full_path, sizeof(full_path), "../query_control/%s", query_path);
+    }
 
     FILE* query_file = fopen(full_path, "r");
     if (query_file == NULL) {

@@ -369,8 +369,9 @@ void fs_destruir(void) {
             config_destroy(hash_index->cfg);
 
         if (hash_index->map)
-            dictionary_destroy_and_destroy_elements(hash_index->map, free);
-
+            dictionary_destroy(hash_index->map);
+        
+        pthread_mutex_destroy(&hash_index->mutex);
         free(hash_index);
         hash_index = NULL;
     }
@@ -1073,13 +1074,10 @@ char* fs_md5_block(void* data, size_t size) {
 
 // Carga una entrada del config (hash -> "nro_bloque") al dictionary en memoria
 static void _hash_index_cfg_to_map(char* key, void* value) {
-    if (!key || !value) return;
+    if (!key || !value || !hash_index || !hash_index->map) return;
 
-    // value es un char* con el número de bloque físico
     int block_num = atoi((char*)value);
-
-    // Guardamos en el diccionario interno hash -> (int)block_num
-    dictionary_put(hash_index->map, strdup(key), int_to_ptr(block_num));
+    dictionary_put(hash_index->map, key, int_to_ptr(block_num));
 }
 
 void fs_hash_index_load(const char* path_blocks_hash_index) {
@@ -1089,7 +1087,7 @@ void fs_hash_index_load(const char* path_blocks_hash_index) {
         log_error(logger, "No se pudo reservar memoria para hash_index");
         return;
     }
-
+    pthread_mutex_init(&hash_index->mutex, NULL);
     // config_create no acepta const char* en la commons vieja, casteamos
     hash_index->cfg = config_create((char*)path_blocks_hash_index);
 
@@ -1103,6 +1101,7 @@ void fs_hash_index_load(const char* path_blocks_hash_index) {
             log_error(logger,
                       "No se pudo crear/abrir blocks_hash_index.config en %s",
                       path_blocks_hash_index);
+            pthread_mutex_destroy(&hash_index->mutex);
             free(hash_index);
             hash_index = NULL;
             return;
@@ -1160,22 +1159,15 @@ int fs_hash_index_find(const char* hash_hex) {
 }
 
 void fs_hash_index_add(const char* hash_hex, int block_num) {
+    pthread_mutex_lock(&hash_index->mutex);
 
-    // Si el índice no está inicializado o el hash es inválido, no hacemos nada
-    if (!hash_index || !hash_index->map || !hash_index->cfg || !hash_hex)
-        return;
+    dictionary_put(hash_index->map, (char*)hash_hex, int_to_ptr(block_num));
 
-    if (!dictionary_has_key(hash_index->map, (char*)hash_hex)) {
+    char* v = string_itoa(block_num);
+    config_set_value(hash_index->cfg, (char*)hash_hex, v);
+    free(v);
 
-        // 1) Actualizar el diccionario en memoria
-        dictionary_put(hash_index->map, strdup(hash_hex), int_to_ptr(block_num));
+    config_save(hash_index->cfg);
 
-        // 2) Actualizar el config para poder persistirlo
-        char* num = string_from_format("%d", block_num);
-        config_set_value(hash_index->cfg, (char*)hash_hex, num);
-        free(num);
-
-        // 3) Guardar en disco
-        config_save(hash_index->cfg);
-    }
+    pthread_mutex_unlock(&hash_index->mutex);
 }

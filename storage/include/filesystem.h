@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <commons/collections/dictionary.h>
+#include <pthread.h>
 
 
 // Bitmap
@@ -41,6 +42,7 @@ fs_result_t fs_delete_tag(const char* file, const char* tag, int query_id);
 typedef struct {
     t_config* cfg;
     t_dictionary* map;
+    pthread_mutex_t mutex;
 } fs_hash_index_t;
 
 extern fs_hash_index_t* hash_index;

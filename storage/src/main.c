@@ -1,4 +1,5 @@
 #include "inicializar_estructuras.h"
+#include "filesystem.h"
 
 #include <stdio.h>
 #include <stdlib.h>

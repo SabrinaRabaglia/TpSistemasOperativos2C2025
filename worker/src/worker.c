@@ -6,6 +6,7 @@
 #include <utils/protocol.h>  
 #include <stdlib.h>
 #include "storage_client.h"
+#include <string.h>
 
 // Provisorio hasta usar el enum oficial de utils
 #define MENSAJE 1
@@ -31,10 +32,18 @@ int main(int argc, char* argv[]) {
     int cod_op = recibir_operacion(conexion_storage);
     if (cod_op == MENSAJE) {
         int size = 0;
-        int* respuesta = recibir_buffer(&size, conexion_storage);
-        log_info(logger, "Respuesta del Storage (BLOCK_SIZE): %d", *respuesta);
-        tam_bloque = *respuesta;
-        free(respuesta);
+        void* buf = recibir_buffer(&size, conexion_storage);
+
+        if (buf == NULL || size != (int)sizeof(int)) {
+            log_error(logger, "Handshake Storage inválido: size=%d", size);
+            free(buf);
+            return EXIT_FAILURE;
+        }
+
+        memcpy(&tam_bloque, buf, sizeof(int));
+        log_info(logger, "Respuesta del Storage (BLOCK_SIZE): %d", tam_bloque);
+
+        free(buf);
     } else {
         log_debug(logger, "si entra aca es pq de storage recibe algo que no es MENSAJE la puta que lo pariooooooo ");
         log_error(logger, "Operación desconocida recibida: %d", cod_op);
@@ -61,7 +70,7 @@ int main(int argc, char* argv[]) {
     //test_reemplazo_clock();
     //test_reemplazo_lru();
 
-    int conexion_master = conectar_a_master(id_actual); 
+    int conexion_master = conectar_a_master();
     enviar_ID_WORKER_a_master (conexion_master, id_actual);
     log_info(logger, "Worker (ID: %d) listo y esperando querys...", id_actual);
 

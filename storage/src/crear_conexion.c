@@ -25,6 +25,46 @@ static char* deserializar_string(void* buffer, int* offset) {
     return str;
 }
 
+static int deserializar_int(void* buffer, int* offset) {
+    int len = 0;
+    memcpy(&len, buffer + *offset, sizeof(int));
+    *offset += sizeof(int);
+
+    int value = 0;
+    if (len > 0) {
+        int to_copy = len < (int)sizeof(int) ? len : (int)sizeof(int);
+        memcpy(&value, buffer + *offset, to_copy);
+    }
+    *offset += len;
+    return value;
+}
+
+static uint32_t deserializar_uint32(void* buffer, int* offset) {
+    int len = 0;
+    memcpy(&len, buffer + *offset, sizeof(int));
+    *offset += sizeof(int);
+
+    uint32_t value = 0;
+    if (len > 0) {
+        int to_copy = len < (int)sizeof(uint32_t) ? len : (int)sizeof(uint32_t);
+        memcpy(&value, buffer + *offset, to_copy);
+    }
+    *offset += len;
+    return value;
+}
+
+static void* deserializar_bytes_ref(void* buffer, int* offset, int* out_len) {
+    int len = 0;
+    memcpy(&len, buffer + *offset, sizeof(int));
+    *offset += sizeof(int);
+
+    void* ptr = buffer + *offset;
+    *offset += len;
+
+    if (out_len) *out_len = len;
+    return ptr;
+}
+
 void crear_server_storage(void) {
     int server_fd = iniciar_servidor(puerto_escucha);
     if (server_fd == -1) {
@@ -91,20 +131,10 @@ void* atender_worker(void* arg) {
         case OP_STORAGE_HANDSHAKE: {
             int size = 0;
             void* buffer = recibir_buffer(&size, cliente_fd);
-            free(buffer); // Limpiamos lo que mandó el Worker
+            free(buffer); // descartamos el mensaje del worker
 
-            // --- AJUSTE: Usar variable local ---
-            int tam_bloque_local = BLOCK_SIZE; // Copia local
-            
-            t_paquete* paquete = crear_paquete();
-            paquete->codigo_operacion = 1; // MENSAJE
-            
-            // Pasamos la dirección de la local
-            agregar_a_paquete(paquete, &tam_bloque_local, sizeof(int));
-            
-            enviar_paquete(paquete, cliente_fd);
-            eliminar_paquete(paquete);
-            // ----------------------------------
+            int tam_bloque_local = BLOCK_SIZE;
+            enviar_mensajeInt(tam_bloque_local, cliente_fd);
 
             log_info(logger, "[Worker %d] Handshake atendido, se envió BLOCK_SIZE=%d",
                      worker_id, tam_bloque_local);
@@ -120,9 +150,7 @@ void* atender_worker(void* arg) {
             }
 
             int offset = 0;
-            int query_id;
-            memcpy(&query_id, buffer + offset, sizeof(int));
-            offset += sizeof(int);
+            int query_id = deserializar_int(buffer, &offset);
 
             char* file = deserializar_string(buffer, &offset);
             char* tag  = deserializar_string(buffer, &offset);
@@ -147,15 +175,12 @@ void* atender_worker(void* arg) {
             }
 
             int offset = 0;
-            int query_id;
-            memcpy(&query_id, buffer + offset, sizeof(int));
-            offset += sizeof(int);
+            int query_id = deserializar_int(buffer, &offset);
 
             char* file = deserializar_string(buffer, &offset);
             char* tag  = deserializar_string(buffer, &offset);
 
-            uint32_t nuevo_tamanio;
-            memcpy(&nuevo_tamanio, buffer + offset, sizeof(uint32_t));
+            uint32_t nuevo_tamanio = deserializar_uint32(buffer, &offset);
 
             fs_result_t r = fs_truncar(file, tag, nuevo_tamanio, query_id);
             int resultado = (int)r;
@@ -177,15 +202,12 @@ void* atender_worker(void* arg) {
             }
 
             int offset = 0;
-            int query_id;
-            memcpy(&query_id, buffer + offset, sizeof(int));
-            offset += sizeof(int);
+            int query_id = deserializar_int(buffer, &offset);
 
             char* file = deserializar_string(buffer, &offset);
             char* tag  = deserializar_string(buffer, &offset);
 
-            uint32_t nro_bloque_logico;
-            memcpy(&nro_bloque_logico, buffer + offset, sizeof(uint32_t));
+            uint32_t nro_bloque_logico = deserializar_uint32(buffer, &offset);
 
             free(buffer);
 
@@ -216,25 +238,22 @@ void* atender_worker(void* arg) {
             }
 
             int offset = 0;
-            int query_id;
-            memcpy(&query_id, buffer + offset, sizeof(int));
-            offset += sizeof(int);
+            int query_id = deserializar_int(buffer, &offset);
 
             char* file = deserializar_string(buffer, &offset);
             char* tag  = deserializar_string(buffer, &offset);
 
-            uint32_t nro_bloque_logico;
-            memcpy(&nro_bloque_logico, buffer + offset, sizeof(uint32_t));
-            offset += sizeof(uint32_t);
+            uint32_t nro_bloque_logico = deserializar_uint32(buffer, &offset);
 
-            int bytes_restantes = size - offset;
-            if (bytes_restantes != BLOCK_SIZE) {
+            int bytes_len = 0;
+            void* bytes = deserializar_bytes_ref(buffer, &offset, &bytes_len);
+
+            if (bytes_len != BLOCK_SIZE) {
                 log_warning(logger, "[Worker %d] WRITE_BLOCK tamaño inesperado (%d, esperaba %d)",
-                            worker_id, bytes_restantes, BLOCK_SIZE);
+                            worker_id, bytes_len, BLOCK_SIZE);
             }
 
-            fs_result_t r = fs_escribir_bloque(file, tag, nro_bloque_logico,
-                                               buffer + offset, query_id);
+            fs_result_t r = fs_escribir_bloque(file, tag, nro_bloque_logico, bytes, query_id);
 
             int resultado = (int)r;
             send(cliente_fd, &resultado, sizeof(int), 0);
@@ -255,10 +274,7 @@ void* atender_worker(void* arg) {
             }
 
             int offset = 0;
-            int query_id = 0;
-
-            memcpy(&query_id, buffer + offset, sizeof(int));
-            offset += sizeof(int);
+            int query_id = deserializar_int(buffer, &offset);
 
             char* file = deserializar_string(buffer, &offset);
             char* tag_origen = deserializar_string(buffer, &offset);
@@ -287,9 +303,7 @@ void* atender_worker(void* arg) {
             }
 
             int offset = 0;
-            int query_id = 0;
-            memcpy(&query_id, buffer + offset, sizeof(int));
-            offset += sizeof(int);
+            int query_id = deserializar_int(buffer, &offset);
 
             char* file = deserializar_string(buffer, &offset);
             char* tag  = deserializar_string(buffer, &offset);
@@ -314,10 +328,7 @@ void* atender_worker(void* arg) {
             }
 
             int offset = 0;
-            int query_id = 0;
-
-            memcpy(&query_id, buffer + offset, sizeof(int));
-            offset += sizeof(int);
+            int query_id = deserializar_int(buffer, &offset);
 
             char* file = deserializar_string(buffer, &offset);
             char* tag  = deserializar_string(buffer, &offset);
@@ -353,4 +364,3 @@ void* atender_worker(void* arg) {
 
     return NULL;
 }
-
