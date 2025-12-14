@@ -52,7 +52,7 @@ t_marco* buscar_marco_libre() {
 }
 
 
-void enviar_escritura_a_storage(char* path_file_tag, int nro_pagina, void* contenido, int conexion_storage) {
+int enviar_escritura_a_storage(char* path_file_tag, int nro_pagina, void* contenido, int conexion_storage) {
     char** partes = string_split(path_file_tag, ":");
     char* file = partes[0];
     char* tag = partes[1];
@@ -85,6 +85,7 @@ void enviar_escritura_a_storage(char* path_file_tag, int nro_pagina, void* conte
     }
 
     string_array_destroy(partes);
+    return 0;
 }
 
 void* solicitar_valor_a_storage(char* path_file_tag, int nro_pagina, int conexion_storage) {
@@ -264,9 +265,18 @@ void inicializar_memoria_worker(int tam_memoria_total, int tam_pagina) {
 void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int tamanio_datos, int conexion_storage){
     t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
     t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
-    if (pagina_buscada == NULL){
-        //TODO: page fault
+    if (pagina_buscada == NULL) {
+        log_info(logger, "##%d - PAGE FAULT WRITE %s - Página: %d", QUERY_ID_ACTUAL, path, num_pag);
+
+        cargar_pagina_en_memoria(path, num_pag, conexion_storage);
+
+        pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
+        if (pagina_buscada == NULL) {
+            log_error(logger, "No se pudo cargar la página %d de %s para WRITE", num_pag, path);
+            return;
+        }
     }
+
     if(pagina_buscada!=NULL) {
         int frame = pagina_buscada->marco_asignado;
         //int dir_fisica = espacio_memoria + (frame* TAM_PAGINA) + offset;

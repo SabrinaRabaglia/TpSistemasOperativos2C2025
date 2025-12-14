@@ -16,6 +16,8 @@
 
 #include <commons/crypto.h>
 #include <commons/collections/dictionary.h>
+#include <commons/collections/list.h>
+
 #include <dirent.h>
 #include <stdint.h>
 
@@ -39,6 +41,11 @@ static char* path_bitmap = NULL;
 static char* path_blocks_dir = NULL;
 static char* path_files_dir = NULL;
 static char* path_hash_index = NULL;
+
+// Forward declarations (para usar desde bitmap/liberación)
+static void fs_hash_index_remove_block(int block_num);
+void fs_hash_index_save(void);
+
 
 // --------- Helpers de paths ---------
 
@@ -122,6 +129,11 @@ static void liberar_bloque_fisico(int nro_bloque, int query_id) {
     if (bitarray_test_bit(bitmap, nro_bloque)) {
         bitarray_clean_bit(bitmap, nro_bloque);
         bitmap_persistir();
+
+        // IMPORTANTÍSIMO: si liberamos el bloque, no puede quedar indexado por hash
+        // (evita que COMMIT deduzca contra un bloque "libre" por una entrada vieja)
+        fs_hash_index_remove_block(nro_bloque);
+
         log_info(logger, "##%d - Bloque Físico Liberado - Número de Bloque: %d", query_id, nro_bloque);
     }
 }
@@ -370,7 +382,7 @@ void fs_destruir(void) {
 
         if (hash_index->map)
             dictionary_destroy(hash_index->map);
-        
+
         pthread_mutex_destroy(&hash_index->mutex);
         free(hash_index);
         hash_index = NULL;
@@ -534,9 +546,9 @@ fs_result_t fs_leer_bloque(const char* file, const char* tag, uint32_t nro_bloqu
         return FS_ERR_FILE_INEXISTENTE;
     }
 
-    int cant_bloques = 0;
-    int* bloques = leer_lista_bloques(metadata, &cant_bloques);
-    if (nro_bloque_logico >= (uint32_t)cant_bloques) {
+    int cant_bloques_local = 0;
+    int* bloques = leer_lista_bloques(metadata, &cant_bloques_local);
+    if (nro_bloque_logico >= (uint32_t)cant_bloques_local) {
         metadata_guardar_y_cerrar(metadata);
         free(bloques);
         log_error(logger, "READ fuera de límite en %s:%s bloque lógico %u", file, tag, nro_bloque_logico);
@@ -587,9 +599,9 @@ fs_result_t fs_escribir_bloque(const char* file, const char* tag, uint32_t nro_b
         return FS_ERR_ESCRITURA_NO_PERMITIDA;
     }
 
-    int cant_bloques = 0;
-    int* bloques = leer_lista_bloques(metadata, &cant_bloques);
-    if (nro_bloque_logico >= (uint32_t)cant_bloques) {
+    int cant_bloques_local = 0;
+    int* bloques = leer_lista_bloques(metadata, &cant_bloques_local);
+    if (nro_bloque_logico >= (uint32_t)cant_bloques_local) {
         metadata_guardar_y_cerrar(metadata);
         free(bloques);
         log_error(logger, "WRITE fuera de límite en %s:%s bloque lógico %u", file, tag, nro_bloque_logico);
@@ -659,7 +671,7 @@ fs_result_t fs_escribir_bloque(const char* file, const char* tag, uint32_t nro_b
     fflush(f);
     fclose(f);
 
-    escribir_lista_bloques(metadata, bloques, cant_bloques);
+    escribir_lista_bloques(metadata, bloques, cant_bloques_local);
     metadata_guardar_y_cerrar(metadata);
 
     log_info(logger, "##%d - Bloque Lógico Escrito %s:%s - Número de Bloque: %u", query_id, file, tag, nro_bloque_logico);
@@ -910,7 +922,7 @@ fs_result_t fs_commit_tag(const char* file, const char* tag, int query_id)
             }
 
             // 2.c) Si el bloque físico anterior quedó con un solo link (el propio archivo físico),
-            //      quiere decir que ningún bloque lógico lo usa -> liberar en bitmap
+            //      quiere decir que ningún bloque lógico lo usa -> liberar en bitmap (y limpiar hash index)
             struct stat st;
             if (stat(path_fisica, &st) == 0 && st.st_nlink == 1) {
                 liberar_bloque_fisico(bloque_fisico, query_id);
@@ -960,11 +972,11 @@ fs_result_t fs_delete_tag(const char* file, const char* tag, int query_id)
         return FS_ERR_ERROR_INTERNO;
     }
 
-    int cant_bloques = 0;
-    int* bloques = leer_lista_bloques(metadata, &cant_bloques);
+    int cant_bloques_local = 0;
+    int* bloques = leer_lista_bloques(metadata, &cant_bloques_local);
 
     // 3) Eliminar hard-links de logical_blocks y liberar bloques físicos si corresponde
-    for (int i = cant_bloques - 1; i >= 0; i--) {
+    for (int i = cant_bloques_local - 1; i >= 0; i--) {
         int bloque_fisico = bloques[i];
 
         char* logical_path = path_logical_block(file, tag, i);
@@ -984,7 +996,7 @@ fs_result_t fs_delete_tag(const char* file, const char* tag, int query_id)
         struct stat st;
         if (stat(physical_path, &st) == 0) {
             if (st.st_nlink == 1) {
-                // Nadie más lo referencia → liberar en el bitmap
+                // Nadie más lo referencia → liberar en el bitmap (y limpiar hash index)
                 liberar_bloque_fisico(bloque_fisico, query_id);
             }
         }
@@ -1077,7 +1089,61 @@ static void _hash_index_cfg_to_map(char* key, void* value) {
     if (!key || !value || !hash_index || !hash_index->map) return;
 
     int block_num = atoi((char*)value);
+
+    // SANITIZACIÓN:
+    // - ignorar fuera de rango
+    // - ignorar bloques que el bitmap marca como libres
+    //   (evita que quede hash -> bloque huérfano/libre)
+    if (block_num < 0 || block_num >= cant_bloques) {
+        return;
+    }
+    if (bitmap && !bitarray_test_bit(bitmap, block_num)) {
+        return;
+    }
+
     dictionary_put(hash_index->map, key, int_to_ptr(block_num));
+}
+
+// ---- Remoción de entradas del índice por bloque físico ----
+static int _aux_block_to_remove = -1;
+static t_list* _aux_hashes_to_remove = NULL;
+
+static void _collect_hashes_for_block(char* key, void* value) {
+    if (!_aux_hashes_to_remove || !key) return;
+
+    int block_num = ptr_to_int(value);
+    if (block_num == _aux_block_to_remove) {
+        // copiamos la key para poder liberar luego sin depender del diccionario
+        list_add(_aux_hashes_to_remove, strdup(key));
+    }
+}
+
+static void fs_hash_index_remove_block(int block_num) {
+    if (!hash_index || !hash_index->map || !hash_index->cfg) return;
+
+    pthread_mutex_lock(&hash_index->mutex);
+
+    _aux_block_to_remove = block_num;
+    _aux_hashes_to_remove = list_create();
+
+    // Recolectar hashes a remover
+    dictionary_iterator(hash_index->map, _collect_hashes_for_block);
+
+    // Removerlos del map
+    for (int i = 0; i < list_size(_aux_hashes_to_remove); i++) {
+        char* hash = (char*)list_get(_aux_hashes_to_remove, i);
+        dictionary_remove(hash_index->map, hash);
+        free(hash);
+    }
+
+    list_destroy(_aux_hashes_to_remove);
+    _aux_hashes_to_remove = NULL;
+    _aux_block_to_remove = -1;
+
+    // Reescribir config en base al map
+    fs_hash_index_save();
+
+    pthread_mutex_unlock(&hash_index->mutex);
 }
 
 void fs_hash_index_load(const char* path_blocks_hash_index) {
@@ -1109,14 +1175,10 @@ void fs_hash_index_load(const char* path_blocks_hash_index) {
     }
 
     hash_index->map = dictionary_create();
-
-    // En vez de config_keys(), usamos directamente cfg->properties
-    // t_config en commons es:
-    //   typedef struct {
-    //       char *path;
-    //       t_dictionary *properties;
-    //   } t_config;
+    
     dictionary_iterator(hash_index->cfg->properties, _hash_index_cfg_to_map);
+
+    fs_hash_index_save();
 }
 
 // Vuelca una entrada del dictionary en memoria al t_config (para luego guardar en disco)
