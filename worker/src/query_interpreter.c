@@ -6,6 +6,8 @@
 #include <utils/protocol.h>
 #include <utils/clientUtils.h>
 #include <utils/serverUtils.h>
+#include <commons/string.h>
+
 
 bool worker_activo;
 int QUERY_ID_ACTUAL = 0;
@@ -387,8 +389,8 @@ void execute_write(char* file_name, char* tag, int dir_base, char* content, int 
 
 // 7. READ
 void execute_read(char* file_name, char* tag, int dir_base, int tamanio, int conexion_master, int conexion_storage) {
-    log_info(logger, "Ejecutando READ: %s:%s", file_name, tag);
-    
+    log_info(logger, "Ejecutando READ: %s:%s Dir: %d Size: %d", file_name, tag, dir_base, tamanio);
+
     char* path_completo = string_from_format("%s:%s", file_name, tag);
     int nro_pagina = dir_base / TAM_PAGINA;
     int offset = dir_base % TAM_PAGINA;
@@ -396,16 +398,31 @@ void execute_read(char* file_name, char* tag, int dir_base, int tamanio, int con
     void* datos = leer_de_memoria(path_completo, nro_pagina, offset, tamanio, conexion_storage);
 
     if (datos) {
+        // 1) Mandar "Archivo:Tag"
+        char* archivo_tag = string_from_format("%s:%s", file_name, tag);
+
+        // 2) Mandar contenido como string terminada en '\0' (para que QC pueda imprimirlo bien)
+        char* contenido = malloc((size_t)tamanio + 1);
+        memcpy(contenido, datos, (size_t)tamanio);
+        contenido[tamanio] = '\0';
+
+        // 3) Enviar al Master: [archivo_tag, contenido]
         t_paquete* paquete = crear_paquete();
         paquete->codigo_operacion = READ_RESULT;
-        agregar_a_paquete(paquete, datos, tamanio);
+        agregar_a_paquete(paquete, archivo_tag, strlen(archivo_tag) + 1);
+        agregar_a_paquete(paquete, contenido, tamanio + 1);
         enviar_paquete(paquete, conexion_master);
         eliminar_paquete(paquete);
+
+        log_info(logger, "READ enviado a Master (READ_RESULT).");
+
+        free(archivo_tag);
+        free(contenido);
         free(datos);
-        log_info(logger, "READ enviado a Master.");
     } else {
         log_error(logger, "Fallo READ en memoria.");
     }
+
     free(path_completo);
 }
 

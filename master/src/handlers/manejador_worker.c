@@ -16,6 +16,18 @@ static pthread_mutex_t MUTEX_WORKER = PTHREAD_MUTEX_INITIALIZER;
 static int _enviar_asignacion_al_worker(t_worker* w, t_query* q);
 static void _liberar_worker_y_reencolar_query(t_worker* w, t_query* q);
 
+static t_query* _obtener_primera_query_en_exec(void)
+{
+    t_query* found = NULL;
+    pthread_mutex_lock(&MUTEX_READY);
+    for (int i = 0; i < list_size(LISTA_EXEC); i++) {
+        t_query* q = list_get(LISTA_EXEC, i);
+        if (q && q->estado == QUERY_EXEC) { found = q; break; }
+    }
+    pthread_mutex_unlock(&MUTEX_READY);
+    return found;
+}
+
 static void _inicializar_lista_workers(void)
 {
     static int inited = 0;
@@ -233,29 +245,46 @@ void manejar_worker(int socket_worker)
             }
             
             case QUERY_FINISHED: {
-                /*
-                // --- FIX 3: CONSUMIR EL RESTO DEL PAQUETE ---
-                // Igual que arriba, limpiamos el socket
-                int size;
-                void* buffer = recibir_buffer(&size, socket_worker);
-                free(buffer);
-                // --------------------------------------------
-
-                log_info(logger, "## Worker (socket=%d) finalizó una query", socket_worker);
-                
-                */
-                // --- FIX SIN TOCAR UTILS ---
                 int size;
                 recv(socket_worker, &size, sizeof(int), MSG_WAITALL);
-
                 if (size > 0) {
-                    void* buffer_basura = malloc(size);
-                    recv(socket_worker, buffer_basura, size, MSG_WAITALL);
-                    free(buffer_basura);
+                    void* basura = malloc(size);
+                    recv(socket_worker, basura, size, MSG_WAITALL);
+                    free(basura);
                 }
-                // ---------------------------
 
                 log_info(logger, "## Worker (socket=%d) finalizó una query", socket_worker);
+
+                int socket_qc = -1;
+                int query_id = -1;
+
+                // Buscar query en EXEC y marcar como EXIT
+                pthread_mutex_lock(&MUTEX_READY);
+                for (int i = 0; i < list_size(LISTA_EXEC); i++) {
+                    t_query* q = list_get(LISTA_EXEC, i);
+                    if (q && q->estado == QUERY_EXEC) {
+                        q->estado = QUERY_EXIT;
+                        socket_qc = q->socket_query_control;
+                        query_id = q->query_id;
+                        log_info(logger, "## Query %d finalizada exitosamente (PC final=%d)", q->query_id, q->pc);
+
+                        list_remove(LISTA_EXEC, i);
+                        if(q->path_query) free(q->path_query);
+                        free(q);
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(&MUTEX_READY);
+
+                // Notificar al Query Control
+                if (socket_qc != -1) {
+                    enviar_mensaje("QUERY_FINISHED", socket_qc);
+                    log_info(logger, "## Notificado Query Control (socket=%d) de finalización de Query %d", socket_qc, query_id);
+                } else {
+                    log_warning(logger, "No se encontró Query en EXEC para notificar a QC");
+                }
+
+                // Liberar worker
                 pthread_mutex_lock(&MUTEX_WORKER);
                 for (int i = 0; i < list_size(WORKERS); i++) {
                     t_worker* w = list_get(WORKERS, i);
@@ -265,38 +294,33 @@ void manejar_worker(int socket_worker)
                     }
                 }
                 pthread_mutex_unlock(&MUTEX_WORKER);
-                
-                pthread_mutex_lock(&MUTEX_READY);
-                for (int i = 0; i < list_size(LISTA_EXEC); i++) {
-                    t_query* q = list_get(LISTA_EXEC, i);
-                    if (q && q->estado == QUERY_EXEC) {
-                        q->estado = QUERY_EXIT;
-                        log_info(logger, "## Query %d finalizada exitosamente (PC final=%d)", q->query_id, q->pc);
-                        
-                        list_remove(LISTA_EXEC, i);
-                        
-                        // IMPORTANTE: Liberar memoria de la query
-                        if(q->path_query) free(q->path_query);
-                        free(q);
-                        break;
-                    }
-                }
-                pthread_mutex_unlock(&MUTEX_READY);
-                
+
                 planificador_intentar_despachar();
                 break;
             }
             
             case READ_RESULT: {
-                // Este ya estaba bien, lo dejamos igual
                 int size;
                 void* buffer = recibir_buffer(&size, socket_worker);
-                
+
                 log_info(logger, "## Resultado de READ recibido del Worker (socket=%d)", socket_worker);
-                
-                // TODO: Enviar el resultado al Query Control correspondiente
-                
-                free(buffer);
+
+                t_query* q = _obtener_primera_query_en_exec();
+                if (!q) {
+                    log_warning(logger, "No hay Query en EXEC para reenviar READ_RESULT. Se descarta.");
+                    free(buffer);
+                    break;
+                }
+                t_paquete* paquete = malloc(sizeof(t_paquete));
+                paquete->codigo_operacion = READ_RESULT;
+                paquete->buffer = malloc(sizeof(t_buffer));
+                paquete->buffer->size = size;
+                paquete->buffer->stream = buffer; // tomamos ownership
+
+                enviar_paquete(paquete, q->socket_query_control);
+                eliminar_paquete(paquete);
+
+                log_info(logger, "## READ_RESULT reenviado a Query Control (socket=%d) (Query %d)", q->socket_query_control, q->query_id);
                 break;
             }
             
