@@ -5,7 +5,9 @@
 
 typedef struct {
     int socket_worker;
-    int ocupado; // 0 libre, 1 ocupado
+    int ocupado;             // 0 libre, 1 ocupado
+    int worker_id;           // ID lógico del worker (config)
+    t_query* query_actual;   // Query actualmente asignada
 } t_worker;
 
 // Inicialización y registro de Worker
