@@ -52,5 +52,5 @@ int cantidad_en_ready(void);                                                // C
 void asociar_query_a_conexion(int socket_query_control, t_query* query);   // Asocia la query al dueño (Query Control) para poder limpiarla/identificarla luego
 void incrementar_pc_query(t_query* query);                                  // Incrementa el PC de una query
 t_query* buscar_query_en_exec(int query_id);                               // Busca una query en EXEC por su ID
-
+t_query* quitar_query_de_ready(int query_id);
 #endif

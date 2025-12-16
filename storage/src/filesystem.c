@@ -284,6 +284,28 @@ static void crear_archivo_blocks_hash_index() {
 static void crear_archivos_blocks() {
 
     void* buffer_cero = calloc(BLOCK_SIZE, 1);
+
+    for (int i = 0; i < cant_bloques; i++) {
+        char* path_block = path_physical_block(i);
+        FILE* f = fopen(path_block, "wb+");
+        if (!f) {
+            log_error(logger, "No se pudo crear bloque físico %s", path_block);
+            free(path_block);
+            continue;
+        }
+
+        fwrite(buffer_cero, BLOCK_SIZE, 1, f);
+
+        fclose(f);
+        free(path_block);
+    }
+
+    free(buffer_cero);
+}
+/*
+static void crear_archivos_blocks() {
+
+    void* buffer_cero = calloc(BLOCK_SIZE, 1);
     void* buffer_cero_char = malloc(BLOCK_SIZE);
     memset(buffer_cero_char, '0', BLOCK_SIZE);
 
@@ -308,7 +330,7 @@ static void crear_archivos_blocks() {
     free(buffer_cero);
     free(buffer_cero_char);
 }
-
+*/
 static void crear_initial_file() {
     char* file_dir = fs_path_join(path_files_dir, "initial_file");
     char* tag_dir = fs_path_join(file_dir, "BASE");
