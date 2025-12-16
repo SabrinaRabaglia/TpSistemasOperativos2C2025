@@ -27,7 +27,11 @@ typedef enum {
     OP_STORAGE_WRITE_BLOCK=20,
     OP_STORAGE_TAG        =21,
     OP_STORAGE_COMMIT_TAG =22,
-    OP_STORAGE_DELETE_TAG=23 
+    OP_STORAGE_DELETE_TAG=23,
+
+    // Operaciones de desalojo (preemption)
+    PREEMPT_QUERY=24,        // Master -> Worker: ordena detener ejecución
+    PREEMPT_RESPONSE=25      // Worker -> Master: devuelve PC actual
 } op_code;
 
 

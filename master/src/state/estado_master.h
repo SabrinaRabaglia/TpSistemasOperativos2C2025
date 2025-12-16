@@ -2,6 +2,7 @@
 #define ESTADO_MASTER_H
 
 #include <commons/collections/list.h>
+#include <commons/log.h>
 #include <pthread.h>
 
 typedef enum {
@@ -42,6 +43,7 @@ extern e_algoritmo_planificacion ALGORITMO_ACTUAL; // Algoritmo de planificació
 void inicializar_estado_master(void);
 void finalizar_estado_master(void);
 void configurar_algoritmo_planificacion(const char* algoritmo_str);
+void aplicar_aging(t_log* logger_master);  // Aplica el algoritmo de aging a las queries en READY
 
 t_query* crear_query(int socket_query_control, const char* path_query, int prioridad);
 void encolar_en_ready(t_query* query);                                      // Encola según algoritmo configurado

@@ -9,8 +9,9 @@
 #include <string.h>
 #include "manejador_worker.h"
 
-static int obtener_nivel_multiprocesamiento_actual(void) {
-    return 0; // TODO: reemplazar cuando tengamos la lista de workers conectados
+// Función auxiliar para liberar elementos de lista
+static void _liberar_elemento(void* elemento) { 
+    free(elemento); 
 }
 
 void registrar_query_control(int socket_query_control) {
@@ -73,9 +74,15 @@ void manejar_query_control(int socket_query_control) {
 
             asociar_query_a_conexion(socket_query_control, query);
             encolar_en_ready(query);
+            
+            // Si el algoritmo es por prioridad, intentar desalojar una query de menor prioridad
+            if (ALGORITMO_ACTUAL == ALGO_PRIORIDAD) {
+                intentar_desalojar_query_menor_prioridad(query);
+            }
+            
             planificador_intentar_despachar();
 
-            int nivel_multiprocesamiento = 0; // TODO: reemplazar por cantidad de workers conectados
+            int nivel_multiprocesamiento = obtener_cantidad_workers();
 
             log_info(logger,
                 "## Se conecta un Query Control para ejecutar la Query %s con prioridad %d - Id asignado: %d. Nivel multiprocesamiento %d",
@@ -87,8 +94,7 @@ void manejar_query_control(int socket_query_control) {
 
             enviar_mensaje("ACK_SUBMIT", socket_query_control);
 
-            void _liberar(void* elemento) { free(elemento); }
-            list_destroy_and_destroy_elements(elementos, _liberar);
+            list_destroy_and_destroy_elements(elementos, _liberar_elemento);
 
             // NO cerramos el socket, seguimos escuchando
         }

@@ -7,10 +7,14 @@
 #include <utils/clientUtils.h>
 #include <utils/serverUtils.h>
 #include <commons/string.h>
+#include <sys/select.h>
+#include <errno.h>
 
 
 bool worker_activo;
 int QUERY_ID_ACTUAL = 0;
+volatile int desalojo_pendiente = 0;  // Flag para indicar que se recibió PREEMPT_QUERY
+int pc_actual_global = 0;             // PC actual de la query en ejecución
 //extern int QUERY_ID_ACTUAL;
 //int global_query_id = 0;
 
@@ -34,6 +38,8 @@ void execute_commit(char* file_name, char* tag, int conexion_storage);
 void execute_flush(char* file_name, char* tag, int conexion_storage);
 void execute_delete(char* file_name, char* tag, int conexion_storage);
 void execute_end(int conexion_master);
+void enviar_respuesta_desalojo(int conexion_master, int pc_actual, int conexion_storage);
+int hay_mensaje_pendiente(int socket);
 
 t_instruccion_worker parsear_instruccion(char* linea, char** arg1, char** arg2, char** arg3, char** arg4) {
     char* instruccion = strtok(linea, " ");
@@ -302,6 +308,41 @@ void execute_end(int conexion_master) {
     log_info(logger, "Fin de query enviado a Master.");
 }
 
+// Función para enviar respuesta de desalojo al Master
+void enviar_respuesta_desalojo(int conexion_master, int pc_actual, int conexion_storage) {
+    log_info(logger, "Enviando respuesta de desalojo al Master. PC actual: %d", pc_actual);
+    
+    // Hacer flush de memoria antes de devolver el control
+    // (opcional, depende de la implementación - aquí hacemos flush global)
+    // memoria_flush_todo(conexion_storage);
+    
+    t_paquete* paquete = crear_paquete();
+    paquete->codigo_operacion = PREEMPT_RESPONSE;
+    agregar_a_paquete(paquete, &pc_actual, sizeof(int));
+    enviar_paquete(paquete, conexion_master);
+    eliminar_paquete(paquete);
+    
+    log_info(logger, "Respuesta de desalojo enviada al Master.");
+    
+    // Resetear flag
+    desalojo_pendiente = 0;
+}
+
+// Función auxiliar para verificar si hay un mensaje PREEMPT pendiente (non-blocking)
+int hay_mensaje_pendiente(int socket) {
+    fd_set read_fds;
+    struct timeval timeout;
+    
+    FD_ZERO(&read_fds);
+    FD_SET(socket, &read_fds);
+    
+    timeout.tv_sec = 0;
+    timeout.tv_usec = 0;  // Non-blocking
+    
+    int resultado = select(socket + 1, &read_fds, NULL, NULL, &timeout);
+    return (resultado > 0);
+}
+
 void activar_QI(int conexion_master, int conexion_storage) {
     worker_activo = true;
     while (worker_activo) {
@@ -341,6 +382,21 @@ void activar_QI(int conexion_master, int conexion_storage) {
             free(buffer);
             break;
         }
+                case PREEMPT_QUERY: {
+                    // El Master nos ordena detenernos - marcamos el flag
+                    log_info(logger, "Recibido PREEMPT_QUERY del Master - marcando desalojo pendiente");
+                    desalojo_pendiente = 1;
+                    
+                    // Consumir el buffer vacío si lo hay
+                    int size_preempt;
+                    recv(conexion_master, &size_preempt, sizeof(int), MSG_WAITALL);
+                    if (size_preempt > 0) {
+                        void* basura = malloc(size_preempt);
+                        recv(conexion_master, basura, size_preempt, MSG_WAITALL);
+                        free(basura);
+                    }
+                    break;
+                }
                 case -1:
                     log_error(logger, "Se desconecto el MASTER");
                     worker_activo = false;
@@ -515,6 +571,23 @@ void procesar_query(char* query_path, int pc, int conexion_master, int conexion_
         
         free(linea_copy);
         free(linea);
+        
+        // Verificar si hay mensaje PREEMPT pendiente antes de responder
+        if (hay_mensaje_pendiente(conexion_master)) {
+            int cod_op = recibir_operacion(conexion_master);
+            if (cod_op == PREEMPT_QUERY) {
+                log_info(logger, "Desalojo recibido durante ejecución. PC actual: %d", pc);
+                enviar_respuesta_desalojo(conexion_master, pc, conexion_storage);
+                return;  // No enviar QUERY_OK, la query fue desalojada
+            }
+        }
+        
+        // Verificar el flag por si se seteo desde el hilo principal
+        if (desalojo_pendiente) {
+            log_info(logger, "Flag de desalojo detectado. PC actual: %d", pc);
+            enviar_respuesta_desalojo(conexion_master, pc, conexion_storage);
+            return;  // No enviar QUERY_OK
+        }
         
         // Enviamos OK al master para que siga con la próxima
         t_paquete* paquete = crear_paquete();

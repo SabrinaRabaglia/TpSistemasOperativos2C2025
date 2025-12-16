@@ -14,6 +14,12 @@ typedef struct {
 void manejar_worker(int socket_worker);
 void registrar_worker(int socket_worker);
 void remover_worker(int socket_worker);
-void planificador_intentar_despachar(void);    // Planificación FIFO: intenta despachar una Query si hay Worker libre
+void planificador_intentar_despachar(void);    // Planificación: intenta despachar una Query si hay Worker libre
+
+// Funciones para obtener info de Workers
+int obtener_cantidad_workers(void);            // Devuelve cantidad de Workers conectados (nivel multiprocesamiento)
+
+// Funciones para desalojo (preemption)
+int intentar_desalojar_query_menor_prioridad(t_query* query_nueva);  // Retorna 1 si se envió desalojo, 0 si no
 
 #endif

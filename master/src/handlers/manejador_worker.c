@@ -15,7 +15,6 @@ static pthread_mutex_t MUTEX_WORKER = PTHREAD_MUTEX_INITIALIZER;
 
 // Prototipos de funciones estáticas
 static int _enviar_asignacion_al_worker(t_worker* w, t_query* q);
-static void _liberar_worker_y_reencolar_query(t_worker* w, t_query* q);
 
 static t_worker* _buscar_worker_por_socket(int socket_worker);
 static void _quitar_query_de_exec(t_query* q);
@@ -127,6 +126,63 @@ void remover_worker(int socket_worker)
     }
 
     close(socket_worker);
+}
+
+int obtener_cantidad_workers(void)
+{
+    _inicializar_lista_workers();
+    pthread_mutex_lock(&MUTEX_WORKER);
+    int cant = list_size(WORKERS);
+    pthread_mutex_unlock(&MUTEX_WORKER);
+    return cant;
+}
+
+// Busca un Worker ocupado con una query de menor prioridad que la nueva.
+// Si encuentra, envía PREEMPT_QUERY para desalojar.
+// Retorna 1 si se envió desalojo, 0 si no.
+int intentar_desalojar_query_menor_prioridad(t_query* query_nueva)
+{
+    if (!query_nueva) return 0;
+    
+    // Solo desalojamos si el algoritmo es por prioridad
+    if (ALGORITMO_ACTUAL != ALGO_PRIORIDAD) return 0;
+    
+    t_worker* worker_a_desalojar = NULL;
+    t_query* query_a_desalojar = NULL;
+    
+    pthread_mutex_lock(&MUTEX_WORKER);
+    for (int i = 0; i < list_size(WORKERS); i++) {
+        t_worker* w = list_get(WORKERS, i);
+        if (w && w->ocupado && w->query_actual) {
+            // Menor número = mayor prioridad
+            // Si la query nueva tiene mayor prioridad (menor número) que la actual
+            if (query_nueva->prioridad < w->query_actual->prioridad) {
+                // Encontramos candidato a desalojar
+                if (!worker_a_desalojar || w->query_actual->prioridad > query_a_desalojar->prioridad) {
+                    worker_a_desalojar = w;
+                    query_a_desalojar = w->query_actual;
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&MUTEX_WORKER);
+    
+    if (worker_a_desalojar && query_a_desalojar) {
+        log_info(logger, "## Desalojando Query %d (prioridad %d) del Worker %d por Query %d (prioridad %d)",
+                 query_a_desalojar->query_id, query_a_desalojar->prioridad,
+                 worker_a_desalojar->worker_id,
+                 query_nueva->query_id, query_nueva->prioridad);
+        
+        // Enviar señal de PREEMPT al Worker
+        t_paquete* paquete = crear_paquete();
+        paquete->codigo_operacion = PREEMPT_QUERY;
+        enviar_paquete(paquete, worker_a_desalojar->socket_worker);
+        eliminar_paquete(paquete);
+        
+        return 1;
+    }
+    
+    return 0;
 }
 
 static t_worker *_tomar_worker_libre(void)
@@ -280,30 +336,46 @@ void manejar_worker(int socket_worker)
                 t_query* q = NULL;
                 pthread_mutex_lock(&MUTEX_WORKER);
                 q = w->query_actual;
-                w->ocupado = 0;
-                w->query_actual = NULL;
                 pthread_mutex_unlock(&MUTEX_WORKER);
 
-                log_info(logger, "## Worker %d (socket=%d) completó una instrucción", w->worker_id, socket_worker);
+                log_info(logger, "## Worker %d (socket=%d) completó instrucción PC=%d", w->worker_id, socket_worker, q ? q->pc : -1);
 
                 if (!q) {
                     log_warning(logger, "QUERY_OK recibido pero el worker %d no tenía query_actual asociada", w->worker_id);
+                    pthread_mutex_lock(&MUTEX_WORKER);
+                    w->ocupado = 0;
+                    pthread_mutex_unlock(&MUTEX_WORKER);
                     planificador_intentar_despachar();
                     break;
                 }
 
-                // mover ESA query de EXEC -> READY
-                _quitar_query_de_exec(q);
+                // Incrementar el PC para la próxima instrucción
+                incrementar_pc_query(q);
 
-                pthread_mutex_lock(&MUTEX_READY);
-                q->estado = QUERY_READY;
-                list_add(COLA_READY, q);
-                pthread_mutex_unlock(&MUTEX_READY);
+                // El Worker ejecutó una instrucción exitosamente.
+                // Enviamos la siguiente instrucción al MISMO Worker (ejecución secuencial).
+                log_info(logger, "## Enviando siguiente instrucción de Query %d al Worker %d (PC=%d)",
+                         q->query_id, w->worker_id, q->pc);
 
-                log_info(logger, "## Query %d vuelve a READY para ejecutar PC=%d (Worker %d)",
-                         q->query_id, q->pc, w->worker_id);
+                int rc = _enviar_asignacion_al_worker(w, q);
+                if (rc < 0) {
+                    log_error(logger, "Error enviando siguiente instrucción de Query %d al Worker %d.",
+                              q->query_id, w->worker_id);
 
-                planificador_intentar_despachar();
+                    // Liberamos el worker y re-encolamos la query
+                    pthread_mutex_lock(&MUTEX_WORKER);
+                    w->ocupado = 0;
+                    w->query_actual = NULL;
+                    pthread_mutex_unlock(&MUTEX_WORKER);
+
+                    _quitar_query_de_exec(q);
+                    pthread_mutex_lock(&MUTEX_READY);
+                    q->estado = QUERY_READY;
+                    list_add(COLA_READY, q);
+                    pthread_mutex_unlock(&MUTEX_READY);
+
+                    planificador_intentar_despachar();
+                }
                 break;
             }
 
@@ -398,6 +470,63 @@ void manejar_worker(int socket_worker)
                 break;
             }
 
+            case PREEMPT_RESPONSE: {
+                // El Worker fue desalojado y devuelve el PC actual
+                int size_preempt;
+                void* buffer_preempt = recibir_buffer(&size_preempt, socket_worker);
+                
+                int pc_actual = 0;
+                if (buffer_preempt && size_preempt >= (int)sizeof(int)) {
+                    // Leer el tamaño del int (protocolo incluye tamaño)
+                    int desplazamiento = 0;
+                    int size_pc;
+                    memcpy(&size_pc, buffer_preempt + desplazamiento, sizeof(int));
+                    desplazamiento += sizeof(int);
+                    memcpy(&pc_actual, buffer_preempt + desplazamiento, sizeof(int));
+                }
+                free(buffer_preempt);
+
+                t_worker* w = _buscar_worker_por_socket(socket_worker);
+                if (!w) {
+                    log_warning(logger, "PREEMPT_RESPONSE de worker desconocido (socket=%d)", socket_worker);
+                    planificador_intentar_despachar();
+                    break;
+                }
+
+                t_query* q = NULL;
+                pthread_mutex_lock(&MUTEX_WORKER);
+                q = w->query_actual;
+                w->ocupado = 0;
+                w->query_actual = NULL;
+                pthread_mutex_unlock(&MUTEX_WORKER);
+
+                if (!q) {
+                    log_warning(logger, "PREEMPT_RESPONSE pero worker %d no tenía query_actual", w->worker_id);
+                    planificador_intentar_despachar();
+                    break;
+                }
+
+                // Actualizar el PC de la query con el valor devuelto por el Worker
+                q->pc = pc_actual;
+
+                log_info(logger, "## Se desaloja la Query %d (prioridad %d) del Worker %d. PC guardado: %d. Motivo: PRIORIDAD",
+                         q->query_id, q->prioridad, w->worker_id, q->pc);
+
+                // Quitar de EXEC y volver a encolar en READY
+                _quitar_query_de_exec(q);
+                
+                pthread_mutex_lock(&MUTEX_READY);
+                q->estado = QUERY_READY;
+                pthread_mutex_unlock(&MUTEX_READY);
+                
+                // Reencolar según algoritmo (respetando prioridades)
+                encolar_en_ready(q);
+
+                // Intentar despachar (la query de mayor prioridad debería salir primero)
+                planificador_intentar_despachar();
+                break;
+            }
+
             default:
                 log_warning(logger, "Operación desconocida del Worker (socket=%d): %d", socket_worker, cod_op);
                 break;
@@ -423,20 +552,8 @@ static int _enviar_asignacion_al_worker(t_worker* w, t_query* q) {
     log_info(logger, "## Enviada Query %d al Worker %d (socket=%d) en PC=%d",
              q->query_id, w->worker_id, w->socket_worker, q->pc);
 
-    // Incrementar el PC para la próxima instrucción
-    incrementar_pc_query(q);
+    // NOTA: El PC se incrementa en el handler de QUERY_OK, no aquí.
+    // Esto permite que si hay error, el PC no se haya modificado.
 
     return 0;
-}
-
-static void _liberar_worker_y_reencolar_query(t_worker* w, t_query* q) {
-    pthread_mutex_lock(&MUTEX_WORKER);
-    w->ocupado = 0;
-    w->query_actual = NULL;
-    pthread_mutex_unlock(&MUTEX_WORKER);
-
-    pthread_mutex_lock(&MUTEX_READY);
-    q->estado = QUERY_READY;
-    list_add(COLA_READY, q);
-    pthread_mutex_unlock(&MUTEX_READY);
 }

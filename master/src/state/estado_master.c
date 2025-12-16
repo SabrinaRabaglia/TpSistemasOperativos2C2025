@@ -21,25 +21,11 @@ void inicializar_estado_master(void) {
 void configurar_algoritmo_planificacion(const char* algoritmo_str) {
     if (strcmp(algoritmo_str, "FIFO") == 0) {
         ALGORITMO_ACTUAL = ALGO_FIFO;
-    } else if (strcmp(algoritmo_str, "PRIORIDAD") == 0) {
+    } else if (strcmp(algoritmo_str, "PRIORIDAD") == 0 || strcmp(algoritmo_str, "PRIORIDADES") == 0) {
         ALGORITMO_ACTUAL = ALGO_PRIORIDAD;
     } else {
         ALGORITMO_ACTUAL = ALGO_FIFO; // Default
     }
-}
-
-static t_conexion_query_control* _buscar_conexion_por_socket(int socket_query_control) {
-    t_conexion_query_control* encontrada = NULL;
-    pthread_mutex_lock(&MUTEX_QUERY_CONTROL);
-    for (int i = 0; i < list_size(CONEXIONES_QUERY_CONTROL); i++) {
-        t_conexion_query_control* conexion = list_get(CONEXIONES_QUERY_CONTROL, i);
-        if (conexion->socket_query_control == socket_query_control) { 
-            encontrada = conexion; 
-            break; 
-        }
-    }
-    pthread_mutex_unlock(&MUTEX_QUERY_CONTROL);
-    return encontrada;
 }
 
 t_query* crear_query(int socket_query_control, const char* path_query, int prioridad) {
@@ -173,4 +159,37 @@ void finalizar_estado_master(void) {
 
     pthread_mutex_destroy(&MUTEX_QUERY_CONTROL);
     pthread_mutex_destroy(&MUTEX_READY);
+}
+
+// Comparador para ordenar por prioridad (menor número = más prioritario)
+static bool _comparador_prioridad(void* a, void* b) {
+    t_query* query_a = (t_query*)a;
+    t_query* query_b = (t_query*)b;
+    return query_a->prioridad < query_b->prioridad;
+}
+
+void aplicar_aging(t_log* logger_master) {
+    pthread_mutex_lock(&MUTEX_READY);
+    
+    int cantidad = list_size(COLA_READY);
+    if (cantidad == 0) {
+        pthread_mutex_unlock(&MUTEX_READY);
+        return;
+    }
+    
+    // Decrementar prioridad de todas las queries en READY (acercar a 0 = más prioritario)
+    for (int i = 0; i < cantidad; i++) {
+        t_query* query = list_get(COLA_READY, i);
+        if (query && query->prioridad > 0) {
+            int prioridad_anterior = query->prioridad;
+            query->prioridad--;
+            log_info(logger_master, "AGING: Query %d - Prioridad %d -> %d", 
+                     query->query_id, prioridad_anterior, query->prioridad);
+        }
+    }
+    
+    // Reordenar la cola después del aging
+    list_sort(COLA_READY, _comparador_prioridad);
+    
+    pthread_mutex_unlock(&MUTEX_READY);
 }
