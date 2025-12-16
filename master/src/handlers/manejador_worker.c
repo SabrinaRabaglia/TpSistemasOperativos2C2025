@@ -224,7 +224,7 @@ void planificador_intentar_despachar(void)
 
         pthread_mutex_lock(&MUTEX_READY);
         q->estado = QUERY_READY;
-        list_add(COLA_READY, q);
+        list_add_in_index(COLA_READY, 0, q);  // Devolver al PRINCIPIO para mantener FIFO
         pthread_mutex_unlock(&MUTEX_READY);
         return;
     }
@@ -254,7 +254,7 @@ void planificador_intentar_despachar(void)
         q->estado = QUERY_READY;
         if (q->pc > 1) q->pc--; // si ya se incrementó
         _quitar_query_de_exec(q);
-        list_add(COLA_READY, q);
+        list_add_in_index(COLA_READY, 0, q);  // Devolver al PRINCIPIO para mantener FIFO
         pthread_mutex_unlock(&MUTEX_READY);
         return;
     }
