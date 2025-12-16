@@ -45,33 +45,40 @@ void enviar_pedido_BLOCKSIZE_a_storage(int conexion_storage){
 
 }
 
-//Crea la conexión Y LE MANDA EL TIPO DE CLIENTE A MASTER!!!!
-//Retorna el socket de la conexion.
+// 1. LIMPIAMOS LA CONEXIÓN
 int conectar_a_master(){ 
     int conexion_master = crear_conexion(ip_master, puerto_master, "MASTER");
-        if (conexion_master == -1) {
-            log_error(logger, "No se pudo conectar a Master en %s:%s", ip_master, puerto_master);
-            config_destroy(config);
-            log_destroy(logger);
-            //return EXIT_FAILURE;
-            abort();
-        }
-        log_info(logger, "Conectado a Master en %s:%s", ip_master, puerto_master);
-        int tipo_cliente = 1; 
-        send(conexion_master, &tipo_cliente, sizeof(tipo_cliente), 0);
+    if (conexion_master == -1) {
+        log_error(logger, "No se pudo conectar a Master en %s:%s", ip_master, puerto_master);
+        config_destroy(config);
+        log_destroy(logger);
+        abort();
+    }
+    log_info(logger, "Conectado a Master en %s:%s", ip_master, puerto_master);
 
-        return conexion_master;
-        
+    // BORRADO: int tipo_cliente = 1; 
+    // BORRADO: send(conexion_master, &tipo_cliente, sizeof(tipo_cliente), 0);
+    // No mandamos nada todavía, dejamos que 'enviar_ID_WORKER_a_master' haga todo junto.
+
+    return conexion_master;
 }
 
+// 2. CORREGIMOS EL ENVÍO DEL ID
 void enviar_ID_WORKER_a_master(int conexion_master, int id_worker){ 
-    log_info(logger,"Quiero mandarle al master el ID de este Worker: %d",id_worker);
+    log_info(logger,"Quiero mandarle al master el ID de este Worker: %d", id_worker);
+
     t_paquete* paquete = crear_paquete();
 
-    agregar_a_paquete(paquete,&id_worker,sizeof(id_worker));
-    enviar_paquete(paquete,conexion_master);
+    // IMPORTANTE: Seteamos el OpCode que espera el Master en 'recibir_operacion'
+    // Asumo que '1' es el código para Handshake o Worker, usá el enum correcto si tenés.
+    paquete->codigo_operacion = 1; 
+
+    // Agregamos el ID como payload
+    agregar_a_paquete(paquete, &id_worker, sizeof(id_worker));
+
+    // Esto envía: [COD_OP (1)] + [SIZE_PAYLOAD (4)] + [ID_WORKER]
+    enviar_paquete(paquete, conexion_master);
+
     eliminar_paquete(paquete);
-    log_info(logger,"Envie el id %d al master",id_worker);
-
+    log_info(logger,"Envie el id %d al master", id_worker);
 }
-

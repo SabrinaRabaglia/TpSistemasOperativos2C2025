@@ -174,3 +174,20 @@ void finalizar_estado_master(void) {
     pthread_mutex_destroy(&MUTEX_QUERY_CONTROL);
     pthread_mutex_destroy(&MUTEX_READY);
 }
+
+t_query* quitar_query_de_ready(int query_id)
+{
+    t_query* encontrada = NULL;
+
+    pthread_mutex_lock(&MUTEX_READY);
+    for (int i = 0; i < list_size(COLA_READY); i++) {
+        t_query* q = list_get(COLA_READY, i);
+        if (q && q->query_id == query_id) {
+            encontrada = (t_query*) list_remove(COLA_READY, i);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&MUTEX_READY);
+
+    return encontrada;
+}

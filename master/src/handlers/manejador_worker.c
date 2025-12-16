@@ -68,6 +68,9 @@ void registrar_worker(int socket_worker)
     w->ocupado = 0;
     w->worker_id = -1;
     w->query_actual = NULL;
+    w->desalojo_pendiente = false;
+    w->reemplazo_query_id = -1;
+    w->reemplazo_prioridad = 999999;
 
     pthread_mutex_lock(&MUTEX_WORKER);
     list_add(WORKERS, w);
@@ -261,51 +264,138 @@ void manejar_worker(int socket_worker)
         switch (cod_op) {
 
             case QUERY_OK: {
-                int size_ok;
-                recv(socket_worker, &size_ok, sizeof(int), MSG_WAITALL);
-                if (size_ok > 0) {
-                    void* basura = malloc(size_ok);
-                    recv(socket_worker, basura, size_ok, MSG_WAITALL);
-                    free(basura);
-                }
+    int size_ok;
+    recv(socket_worker, &size_ok, sizeof(int), MSG_WAITALL);
+    if (size_ok > 0) {
+        void* basura = malloc(size_ok);
+        recv(socket_worker, basura, size_ok, MSG_WAITALL);
+        free(basura);
+    }
 
-                // obtener el worker y su query asociada
-                t_worker* w = _buscar_worker_por_socket(socket_worker);
-                if (!w) {
-                    log_warning(logger, "QUERY_OK de worker desconocido (socket=%d)", socket_worker);
-                    planificador_intentar_despachar();
-                    break;
-                }
+    t_worker* w = _buscar_worker_por_socket(socket_worker);
+    if (!w) {
+        log_warning(logger, "QUERY_OK de worker desconocido (socket=%d)", socket_worker);
+        planificador_intentar_despachar();
+        break;
+    }
 
-                t_query* q = NULL;
+    // Snapshot de la query y del desalojo (sin dejar una ventana donde otro hilo tome el worker)
+    t_query* q = NULL;
+    bool desalojo = false;
+    int reemplazo_id = -1;
+    int reemplazo_prio = 999999;
+    int qid_victima = -1;
+    int qprio_victima = 999999;
+
+    pthread_mutex_lock(&MUTEX_WORKER);
+    q = w->query_actual;
+
+    desalojo = w->desalojo_pendiente;
+    reemplazo_id = w->reemplazo_query_id;
+    reemplazo_prio = w->reemplazo_prioridad;
+
+    if (q) {
+        qid_victima = q->query_id;
+        qprio_victima = q->prioridad;
+    }
+
+    // OJO: si hay desalojo pendiente, NO liberamos el worker todavía (lo “reservamos” para el swap)
+    if (!desalojo) {
+        w->ocupado = 0;
+        w->query_actual = NULL;
+    }
+    pthread_mutex_unlock(&MUTEX_WORKER);
+
+    log_info(logger, "## Worker %d (socket=%d) completó una instrucción", w->worker_id, socket_worker);
+
+    if (!q) {
+        log_warning(logger, "QUERY_OK recibido pero el worker %d no tenía query_actual asociada", w->worker_id);
+        // si estaba “reservado” por desalojo, lo liberamos
+        pthread_mutex_lock(&MUTEX_WORKER);
+        w->ocupado = 0;
+        w->desalojo_pendiente = false;
+        w->reemplazo_query_id = -1;
+        w->reemplazo_prioridad = 999999;
+        pthread_mutex_unlock(&MUTEX_WORKER);
+
+        planificador_intentar_despachar();
+        break;
+    }
+
+    // La query que venía corriendo vuelve a READY (ya ejecutó 1 instrucción)
+    _quitar_query_de_exec(q);
+    pthread_mutex_lock(&MUTEX_READY);
+    q->estado = QUERY_READY;
+    list_add(COLA_READY, q);
+    pthread_mutex_unlock(&MUTEX_READY);
+
+    log_info(logger, "## Query %d vuelve a READY para ejecutar PC=%d (Worker %d)",
+             q->query_id, q->pc, w->worker_id);
+
+    // ======= SWAP POR DESALOJO (si corresponde) =======
+    if (desalojo) {
+        t_query* nueva = quitar_query_de_ready(reemplazo_id);
+
+        if (nueva != NULL) {
+            // pasar nueva a EXEC
+            pthread_mutex_lock(&MUTEX_READY);
+            nueva->estado = QUERY_EXEC;
+            list_add(LISTA_EXEC, nueva);
+            pthread_mutex_unlock(&MUTEX_READY);
+
+            // asociarla al worker y marcarlo ocupado
+            pthread_mutex_lock(&MUTEX_WORKER);
+            w->ocupado = 1;
+            w->query_actual = nueva;
+            w->desalojo_pendiente = false;
+            w->reemplazo_query_id = -1;
+            w->reemplazo_prioridad = 999999;
+            pthread_mutex_unlock(&MUTEX_WORKER);
+
+            // LOG OBLIGATORIO DE DESALOJO :contentReference[oaicite:1]{index=1}
+            log_info(logger,
+                "## Se desaloja la Query %d (%d) y comienza a ejecutar la Query %d (%d) en el Worker %d",
+                qid_victima, qprio_victima, nueva->query_id, nueva->prioridad, w->worker_id);
+
+            // enviar ejecución
+            int rc = _enviar_asignacion_al_worker(w, nueva);
+            if (rc < 0) {
+                log_error(logger, "Error enviando Query %d al Worker %d luego de desalojo",
+                          nueva->query_id, w->worker_id);
+
+                // rollback: worker libre y nueva vuelve a READY
                 pthread_mutex_lock(&MUTEX_WORKER);
-                q = w->query_actual;
                 w->ocupado = 0;
                 w->query_actual = NULL;
                 pthread_mutex_unlock(&MUTEX_WORKER);
 
-                log_info(logger, "## Worker %d (socket=%d) completó una instrucción", w->worker_id, socket_worker);
-
-                if (!q) {
-                    log_warning(logger, "QUERY_OK recibido pero el worker %d no tenía query_actual asociada", w->worker_id);
-                    planificador_intentar_despachar();
-                    break;
-                }
-
-                // mover ESA query de EXEC -> READY
-                _quitar_query_de_exec(q);
-
+                _quitar_query_de_exec(nueva);
                 pthread_mutex_lock(&MUTEX_READY);
-                q->estado = QUERY_READY;
-                list_add(COLA_READY, q);
+                nueva->estado = QUERY_READY;
+                list_add(COLA_READY, nueva);
                 pthread_mutex_unlock(&MUTEX_READY);
-
-                log_info(logger, "## Query %d vuelve a READY para ejecutar PC=%d (Worker %d)",
-                         q->query_id, q->pc, w->worker_id);
-
-                planificador_intentar_despachar();
-                break;
             }
+
+            // Intentamos despachar a otros workers libres (este ya quedó ocupado)
+            planificador_intentar_despachar();
+            break;
+        }
+
+        // Si no estaba en READY (porque se ejecutó en otro lado, o se canceló), limpiamos el flag y liberamos
+        pthread_mutex_lock(&MUTEX_WORKER);
+        w->ocupado = 0;
+        w->query_actual = NULL;
+        w->desalojo_pendiente = false;
+        w->reemplazo_query_id = -1;
+        w->reemplazo_prioridad = 999999;
+        pthread_mutex_unlock(&MUTEX_WORKER);
+    }
+    // ================================================
+
+    planificador_intentar_despachar();
+    break;
+}
+
 
             case QUERY_FINISHED: {
                 int size_fin;
@@ -439,4 +529,45 @@ static void _liberar_worker_y_reencolar_query(t_worker* w, t_query* q) {
     q->estado = QUERY_READY;
     list_add(COLA_READY, q);
     pthread_mutex_unlock(&MUTEX_READY);
+}
+
+bool intentar_desalojo_por_prioridad(t_query* nueva) {
+    if (ALGORITMO_ACTUAL != ALGO_PRIORIDAD) return false;
+
+    pthread_mutex_lock(&MUTEX_WORKER);
+
+    // si hay alguno libre, no hace falta desalojar
+    for (int i = 0; i < list_size(WORKERS); i++) {
+        t_worker* w = list_get(WORKERS, i);
+        if (w && !w->ocupado) { pthread_mutex_unlock(&MUTEX_WORKER); return false; }
+    }
+
+    // elegir víctima: la query ejecutando con MENOR prioridad (numero más grande)
+    t_worker* victima = NULL;
+    int peor_prio = -1;
+
+    for (int i = 0; i < list_size(WORKERS); i++) {
+        t_worker* w = list_get(WORKERS, i);
+        if (!w || !w->query_actual) continue;
+
+        int prio = w->query_actual->prioridad;
+        if (prio > peor_prio) { // peor = más grande
+            peor_prio = prio;
+            victima = w;
+        }
+    }
+
+    if (!victima) { pthread_mutex_unlock(&MUTEX_WORKER); return false; }
+
+    // ¿nueva es más prioritaria?
+    if (nueva->prioridad < peor_prio) {
+        victima->desalojo_pendiente = true;
+        victima->reemplazo_query_id = nueva->query_id;
+        victima->reemplazo_prioridad = nueva->prioridad;
+        pthread_mutex_unlock(&MUTEX_WORKER);
+        return true;
+    }
+
+    pthread_mutex_unlock(&MUTEX_WORKER);
+    return false;
 }
