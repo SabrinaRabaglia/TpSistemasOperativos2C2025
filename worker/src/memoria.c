@@ -263,75 +263,100 @@ void inicializar_memoria_worker(int tam_memoria_total, int tam_pagina) {
 
 //funciones sobre frames de la "ram" - leer y escribir
 void escribir_en_memoria(char* path, int num_pag, int offset, void* datos, int tamanio_datos, int conexion_storage){
-    t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
-    t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
-    if (pagina_buscada == NULL) {
-        log_info(logger, "##%d - PAGE FAULT WRITE %s - Página: %d", QUERY_ID_ACTUAL, path, num_pag);
+    // IMPORTANTE: una escritura puede cruzar páginas (ej: BLOCK_SIZE=16 y un string de 20 bytes)
+    int pagina_actual = num_pag;
+    int offset_actual = offset;
+    int bytes_restantes = tamanio_datos;
+    int desplazamiento = 0;
 
-        cargar_pagina_en_memoria(path, num_pag, conexion_storage);
+    while (bytes_restantes > 0) {
+        int espacio_en_pagina = TAM_PAGINA - offset_actual;
+        int bytes_a_escribir = (bytes_restantes < espacio_en_pagina) ? bytes_restantes : espacio_en_pagina;
 
-        pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
+        t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
+        t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, pagina_actual);
+
         if (pagina_buscada == NULL) {
-            log_error(logger, "No se pudo cargar la página %d de %s para WRITE", num_pag, path);
-            return;
+            log_info(logger, "##%d - PAGE FAULT WRITE %s - Página: %d", QUERY_ID_ACTUAL, path, pagina_actual);
+            cargar_pagina_en_memoria(path, pagina_actual, conexion_storage);
+
+            pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, pagina_actual);
+            if (pagina_buscada == NULL) {
+                log_error(logger, "No se pudo cargar la página %d de %s para WRITE", pagina_actual, path);
+                return;
+            }
         }
-    }
 
-    if(pagina_buscada!=NULL) {
         int frame = pagina_buscada->marco_asignado;
-        //int dir_fisica = espacio_memoria + (frame* TAM_PAGINA) + offset;
-        void* dir_fisica = (char*)espacio_memoria + (frame * TAM_PAGINA) + offset;
-        memcpy(dir_fisica, datos, tamanio_datos);
+        void* dir_fisica = (char*)espacio_memoria + (frame * TAM_PAGINA) + offset_actual;
+        memcpy(dir_fisica, (char*)datos + desplazamiento, bytes_a_escribir);
 
-        //actualizo U y M en la global, la que se revisa en los algoritmos
+        // Actualizo U y M en la tabla global (para los algoritmos)
         t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, frame);
-        
         marco_fisico->bit_uso = true;
         marco_fisico->bit_modificado = true;
+        marco_fisico->timestamp_lru = ++cronometro_global;
 
-        marco_fisico->timestamp_lru = ++cronometro_global;//actualiza el contador del LRU
-        
-        usleep(retardo_memoria* 1000);
+        // Avanzar
+        bytes_restantes -= bytes_a_escribir;
+        desplazamiento += bytes_a_escribir;
+        pagina_actual++;
+        offset_actual = 0;
+
+        usleep(retardo_memoria * 1000);
     }
-
 }
 
 void* leer_de_memoria(char* path, int num_pag, int offset, int tamanio_leer, int conexion_storage) {
-    
-    usleep(retardo_memoria * 1000); 
 
-    t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
-    t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
+    // IMPORTANTE: una lectura puede cruzar páginas
+    int pagina_actual = num_pag;
+    int offset_actual = offset;
+    int bytes_restantes = tamanio_leer;
+    int desplazamiento = 0;
 
-    if (pagina_buscada == NULL) {
-        log_debug(logger, "Page Fault (Lectura): %s - Pag %d", path, num_pag);
-        
-        
-        // 1. Cargar desde Storage
-        cargar_pagina_en_memoria(path, num_pag, conexion_storage);
-        
-        // 2. Reintentar búsqueda
-        pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, num_pag);
-        
-        
-        // Si sigue siendo NULL después de cargar, es un error grave
-        if (pagina_buscada == NULL) return NULL;
-    }
-    
-    // Preparar el buffer para devolver los datos
     void* buffer_leido = malloc(tamanio_leer);
+    if (buffer_leido == NULL) {
+        log_error(logger, "No se pudo alocar buffer de lectura (size=%d)", tamanio_leer);
+        return NULL;
+    }
 
-    int frame = pagina_buscada->marco_asignado;
-    void* dir_fisica = (char*)espacio_memoria + (frame * TAM_PAGINA) + offset;
-    memcpy(buffer_leido, dir_fisica, tamanio_leer); //copia de la memoria al buffer
+    while (bytes_restantes > 0) {
+        int espacio_en_pagina = TAM_PAGINA - offset_actual;
+        int bytes_a_leer = (bytes_restantes < espacio_en_pagina) ? bytes_restantes : espacio_en_pagina;
 
-    // actualizo U
-    t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, frame);
-    marco_fisico->bit_uso = true;
-    marco_fisico->timestamp_lru = ++cronometro_global;//actualiza el contador del LRU
-    
-    log_debug(logger, "Lectura OK en Marco %d", frame);
-    
+        t_tabla_paginas* tabla_buscada = obtener_tabla_de_paginas(path);
+        t_entrada_pagina* pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, pagina_actual);
+
+        if (pagina_buscada == NULL) {
+            log_info(logger, "##%d - PAGE FAULT READ %s - Página: %d", QUERY_ID_ACTUAL, path, pagina_actual);
+            cargar_pagina_en_memoria(path, pagina_actual, conexion_storage);
+
+            pagina_buscada = buscar_pagina_en_tabla(tabla_buscada, pagina_actual);
+            if (pagina_buscada == NULL) {
+                free(buffer_leido);
+                return NULL;
+            }
+        }
+
+        int frame = pagina_buscada->marco_asignado;
+        void* dir_fisica = (char*)espacio_memoria + (frame * TAM_PAGINA) + offset_actual;
+        memcpy((char*)buffer_leido + desplazamiento, dir_fisica, bytes_a_leer);
+
+        // Actualizo U (lectura no marca M)
+        t_marco* marco_fisico = (t_marco*) list_get(tabla_de_marcos, frame);
+        marco_fisico->bit_uso = true;
+        marco_fisico->timestamp_lru = ++cronometro_global;
+
+        // Avanzar
+        bytes_restantes -= bytes_a_leer;
+        desplazamiento += bytes_a_leer;
+        pagina_actual++;
+        offset_actual = 0;
+
+        usleep(retardo_memoria * 1000);
+    }
+
     return buffer_leido;
 }
 
