@@ -7,6 +7,9 @@ int main(int argc, char* argv[]) {
     }
     
     inicializar_master();  // Crea estructuras y lee configuración
+    log_info(logger, "-------------------------------");
+    log_info(logger, "DEBUG PROTOCOLO: EXECUTE_QUERY vale: %d", EXECUTE_QUERY);
+
     ejecutar_master();     // Crea conexiones y ejecuta el servidor
     finalizar_master(logger, config);
     

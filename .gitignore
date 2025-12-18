@@ -1,8 +1,25 @@
 # Eclipse files
 .metadata/
+.settings/
+.cproject
+.project
 
 # CLion files
 .idea/
+
+# Visual Studio Code files
+.vscode/*
+!.vscode/c_cpp_properties.json
+!.vscode/launch.json
+!.vscode/settings.json
+!.vscode/tasks.json
+
+# CMake build files
+cmake-build-debug/
+cmake-build-release/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
 
 # Log files
 *.log
@@ -59,3 +76,28 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+
+# Generated binaries and object directories
+bin/
+obj/
+lib/
+
+# Storage block data files
+physical_blocks/
+*.dat
+*.bin
+fs_mount/
+
+# Backup files
+*~
+*.bak
+*.swp
+*.swo
+
+# Core dumps
+core
+core.*
+
+# Temp files
+*.tmp
+*.temp

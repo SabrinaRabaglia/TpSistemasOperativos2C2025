@@ -9,16 +9,23 @@ extern t_log* logger;
 extern t_config* config;
 
 extern char * ip_storage;
-extern int puerto_storage;
+extern char* puerto_storage;
 
 extern char * ip_master;
-extern int puerto_master;
+extern char* puerto_master;
+
+extern int tam_memoria;
+extern int retardo_memoria;
+extern char* path_queries;
+
+extern char* algoritmo_reemplazo;
+
 
 
 //-------------prototipos de funciones
 t_log* iniciar_logger(void);
 t_config* iniciar_config(char* );
 void leer_config(t_config* config);
-void inicializar_worker(void);
+void inicializar_worker(char* path_config);
 
 #endif

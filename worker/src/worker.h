@@ -9,6 +9,10 @@
 #include<readline/readline.h>
 #include<string.h>
 
+#include "inicializar_estructuras.h"
+#include "crear_conexion.h"
+#include "query_interpreter.h"
+#include "memoria.h"
 
 
 
@@ -17,4 +21,8 @@ void leer_consola(t_log*);
 void paquete(int);
 void terminar_programa(int, t_log*, t_config*);
 
-#endif /* CLIENT_H_ */
+void activar_QI(int conexion_master, int conexion_storage); 
+
+void inicializar_memoria_worker(int tam_memoria, int tam_bloque);
+
+#endif 
