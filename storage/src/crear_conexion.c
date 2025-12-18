@@ -157,7 +157,7 @@ void* atender_worker(void* arg) {
 
             fs_result_t r = fs_crear_file_tag(file, tag, query_id);
             int resultado = (int)r;
-            log_info(logger, "Resultado de la fucnion: %d", resultado);
+            log_info(logger, "Resultado de la funcion: %d", resultado);
             send(cliente_fd, &resultado, sizeof(int), 0);
 
             free(file);
@@ -185,7 +185,7 @@ void* atender_worker(void* arg) {
             fs_result_t r = fs_truncar(file, tag, nuevo_tamanio, query_id);
             int resultado = (int)r;
             send(cliente_fd, &resultado, sizeof(int), 0);
-            log_info(logger, "Resultado de la fucnion: %d", resultado);
+            log_info(logger, "Resultado de la funcion: %d", resultado);
 
             free(file);
             free(tag);
@@ -218,7 +218,7 @@ void* atender_worker(void* arg) {
 
             int resultado = (int)r;
             send(cliente_fd, &resultado, sizeof(int), 0);
-            log_info(logger, "Resultado de la fucnion: %d", resultado);
+            log_info(logger, "Resultado de la funcion: %d", resultado);
             if (r == FS_OK) {
                 send(cliente_fd, bloque, BLOCK_SIZE, 0);
             }
@@ -257,7 +257,7 @@ void* atender_worker(void* arg) {
 
             int resultado = (int)r;
             send(cliente_fd, &resultado, sizeof(int), 0);
-            log_info(logger, "Resultado de la fucnion: %d", resultado);
+            log_info(logger, "Resultado de la funcion: %d", resultado);
 
             free(file);
             free(tag);
@@ -284,7 +284,7 @@ void* atender_worker(void* arg) {
             int resultado = (int)r;
 
             send(cliente_fd, &resultado, sizeof(int), 0);
-            log_info(logger, "Resultado de la fucnion: %d", resultado);
+            log_info(logger, "Resultado de la funcion: %d", resultado);
 
             free(file);
             free(tag_origen);
@@ -311,7 +311,7 @@ void* atender_worker(void* arg) {
             fs_result_t r = fs_commit_tag(file, tag, query_id);
             int resultado = (int)r;
             send(cliente_fd, &resultado, sizeof(int), 0);
-            log_info(logger, "Resultado de la fucnion: %d", resultado);
+            log_info(logger, "Resultado de la funcion: %d", resultado);
 
             free(file);
             free(tag);
@@ -338,7 +338,7 @@ void* atender_worker(void* arg) {
 
             // Enviar el código de resultado al Worker
             send(cliente_fd, &resultado, sizeof(int), 0);
-            log_info(logger, "Resultado de la fucnion: %d", resultado);
+            log_info(logger, "Resultado de la funcion: %d", resultado);
 
             free(file);
             free(tag);
