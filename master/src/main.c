@@ -6,7 +6,7 @@ int main(int argc, char* argv[]) {
         exit(EXIT_FAILURE);
     }
     
-    inicializar_master();  // Crea estructuras y lee configuración
+    inicializar_master(argv[1]);  // Crea estructuras y lee configuración
     log_info(logger, "-------------------------------");
     log_info(logger, "DEBUG PROTOCOLO: EXECUTE_QUERY vale: %d", EXECUTE_QUERY);
 
