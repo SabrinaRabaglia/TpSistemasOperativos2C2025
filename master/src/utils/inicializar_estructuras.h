@@ -20,6 +20,6 @@ extern t_log_level nivel_log;
 t_log* iniciar_logger(void);
 t_config* iniciar_configuracion(char* ruta_config);
 void leer_configuracion_master(t_config* configuracion);
-void inicializar_master(void);
+void inicializar_master(char* path);
 
 #endif
