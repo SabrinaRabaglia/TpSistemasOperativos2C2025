@@ -48,8 +48,8 @@ void leer_configuracion_master(t_config* configuracion)
     nivel_log = log_level_from_string(config_get_string_value(configuracion, "LOG_LEVEL"));
 }
 
-void inicializar_master(void) {
-    config = iniciar_configuracion("master.config");
+void inicializar_master(char* path) {
+    config = iniciar_configuracion(path);
     leer_configuracion_master(config);
     logger = iniciar_logger();
     
