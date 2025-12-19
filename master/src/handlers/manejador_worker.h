@@ -25,5 +25,6 @@ int obtener_cantidad_workers(void);            // Devuelve cantidad de Workers c
 
 // Funciones para desalojo (preemption)
 int intentar_desalojar_query_menor_prioridad(t_query* query_nueva);  // Retorna 1 si se envió desalojo, 0 si no
+int intentar_desalojar_por_aging(void);  // Evalúa si después del aging hay que desalojar. Retorna 1 si se envió desalojo, 0 si no
 
 #endif

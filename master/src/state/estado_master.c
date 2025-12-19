@@ -1,4 +1,5 @@
 #include "estado_master.h"
+#include "../handlers/manejador_worker.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -192,4 +193,7 @@ void aplicar_aging(t_log* logger_master) {
     list_sort(COLA_READY, _comparador_prioridad);
     
     pthread_mutex_unlock(&MUTEX_READY);
+    
+    // Intentar desalojar si alguna query en READY ahora tiene mayor prioridad que alguna en ejecución
+    intentar_desalojar_por_aging();
 }

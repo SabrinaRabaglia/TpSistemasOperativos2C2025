@@ -185,6 +185,62 @@ int intentar_desalojar_query_menor_prioridad(t_query* query_nueva)
     return 0;
 }
 
+// Evalúa si después del aging alguna query en READY tiene mayor prioridad que alguna en ejecución.
+// Si encuentra, intenta desalojar la query de menor prioridad en ejecución.
+// Retorna 1 si se envió desalojo, 0 si no.
+int intentar_desalojar_por_aging(void)
+{
+    // Solo desalojamos si el algoritmo es por prioridad
+    if (ALGORITMO_ACTUAL != ALGO_PRIORIDAD) return 0;
+    
+    // Obtener la query de mayor prioridad en READY (sin quitarla)
+    t_query* query_ready_top = NULL;
+    pthread_mutex_lock(&MUTEX_READY);
+    if (list_size(COLA_READY) > 0) {
+        query_ready_top = list_get(COLA_READY, 0);
+    }
+    pthread_mutex_unlock(&MUTEX_READY);
+    
+    if (!query_ready_top) return 0;
+    
+    // Buscar el worker con la query de menor prioridad (mayor número) en ejecución
+    t_worker* worker_a_desalojar = NULL;
+    t_query* query_a_desalojar = NULL;
+    
+    pthread_mutex_lock(&MUTEX_WORKER);
+    for (int i = 0; i < list_size(WORKERS); i++) {
+        t_worker* w = list_get(WORKERS, i);
+        if (w && w->ocupado && w->query_actual) {
+            // Si la query en READY tiene mayor prioridad (menor número) que la actual en ejecución
+            if (query_ready_top->prioridad < w->query_actual->prioridad) {
+                // Encontramos candidato a desalojar (el de menor prioridad)
+                if (!worker_a_desalojar || w->query_actual->prioridad > query_a_desalojar->prioridad) {
+                    worker_a_desalojar = w;
+                    query_a_desalojar = w->query_actual;
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&MUTEX_WORKER);
+    
+    if (worker_a_desalojar && query_a_desalojar) {
+        log_info(logger, "## AGING: Desalojando Query %d (prioridad %d) del Worker %d por Query %d en READY (prioridad %d)",
+                 query_a_desalojar->query_id, query_a_desalojar->prioridad,
+                 worker_a_desalojar->worker_id,
+                 query_ready_top->query_id, query_ready_top->prioridad);
+        
+        // Enviar señal de PREEMPT al Worker
+        t_paquete* paquete = crear_paquete();
+        paquete->codigo_operacion = PREEMPT_QUERY;
+        enviar_paquete(paquete, worker_a_desalojar->socket_worker);
+        eliminar_paquete(paquete);
+        
+        return 1;
+    }
+    
+    return 0;
+}
+
 static t_worker *_tomar_worker_libre(void)
 {
     t_worker *freew = NULL;
@@ -222,10 +278,10 @@ void planificador_intentar_despachar(void)
     {
         log_warning(logger, ">>> DEBUG: No se encontró Worker LIBRE. Devolviendo Query %d a READY.", q->query_id);
 
-        pthread_mutex_lock(&MUTEX_READY);
+        // Quitar de LISTA_EXEC antes de reencolar
+        _quitar_query_de_exec(q);
         q->estado = QUERY_READY;
-        list_add_in_index(COLA_READY, 0, q);  // Devolver al PRINCIPIO para mantener FIFO
-        pthread_mutex_unlock(&MUTEX_READY);
+        encolar_en_ready(q);  // Reencolar respetando el algoritmo de planificación
         return;
     }
 
@@ -250,12 +306,10 @@ void planificador_intentar_despachar(void)
         pthread_mutex_unlock(&MUTEX_WORKER);
 
         // devolvemos la query
-        pthread_mutex_lock(&MUTEX_READY);
         q->estado = QUERY_READY;
         if (q->pc > 1) q->pc--; // si ya se incrementó
         _quitar_query_de_exec(q);
-        list_add_in_index(COLA_READY, 0, q);  // Devolver al PRINCIPIO para mantener FIFO
-        pthread_mutex_unlock(&MUTEX_READY);
+        encolar_en_ready(q);  // Reencolar respetando el algoritmo de planificación
         return;
     }
 
